@@ -1,4 +1,4 @@
-"""更多：選秀助手、AI 教練、手機小工具、檢查。"""
+"""更多：我的賽季、選秀、AI 教練、小工具、檢查。"""
 from __future__ import annotations
 
 import os
@@ -9,7 +9,7 @@ from fantasy.analysis import ai
 from fantasy.analysis import draft as D
 from fantasy.ui import components as C
 from fantasy.ui.runtime import ai_key, ai_model, secret
-from fantasy.ui.views import check
+from fantasy.ui.views import check, league, season
 
 POS = {"全部": None, "後衛": {"PG", "SG", "G"}, "前鋒": {"SF", "PF", "F"}, "中鋒": {"C"}}
 
@@ -44,7 +44,7 @@ def tab_draft(an):
             elif a:
                 pills.append((f"ADP {a:.0f}", ""))
             top = sorted(r["z"].items(), key=lambda x: -x[1])[:3]
-            items.append({"p": p, "pills": pills, "sub": "強項 " + "、".join(f"{k} {v:+.1f}" for k, v in top),
+            items.append({"p": p, "pills": pills, "sub": "強項 " + "、".join(k for k, v in top if v > 0),
                           "right": f"#{r['rank']}", "right_sub": f"價值 {r['value']:+.1f}"})
             if len(items) >= 40:
                 break
@@ -60,7 +60,7 @@ def tab_draft(an):
             p["mine"] = p["team"] == b.me
         mine_first = next((p for p in picks if p["mine"] and p["round"] == 1), None)
         slot = mine_first["pick"] if mine_first else st.number_input("我的選秀順位", 1, n, 1, key="dr_slot")
-        C.note("選秀進行中：每次打開都會讀最新的選秀結果。")
+        C.note("選秀進行中：每次打開都會讀最新的選秀結果。", show=True)
     else:
         C.note("現在不是選秀期間，用模擬選秀練習：別隊照 ADP 選、你照這裡的排名選。")
         c1, c2 = st.columns(2)
@@ -161,13 +161,32 @@ def tab_widget(an):
          f'把捷徑命名為「包子戰況」，之後說「嘿 Siri，包子戰況」就會念出比分、勝率和最重要的提醒。</div></div>')
 
 
-def render(an, secrets_info: dict):
-    t1, t2, t3, t4 = st.tabs(["選秀助手", "AI 教練", "手機小工具", "檢查"])
-    with t1:
+def tab_season(an):
+    if not an.ready:
+        st.error("NBA 賽程讀取失敗，整季預估暫時無法使用。")
+        return
+    with st.spinner("讀取整季的每週對戰…"):
+        an.scoreboards()
+    C.section("每週對手", "已經打完的結果，和之後每一週的勝率")
+    season.tab_weeks(an)
+    C.section("上週複盤", "上週輸在哪、浪費了幾場")
+    league.tab_review(an)
+    C.section("季後賽賽程", "你的球員在季後賽週有幾場比賽")
+    season.tab_playoffs(an)
+
+
+def render(an, secrets_info: dict, settings=None):
+    sub = C.subnav("更多", ["賽程", "選秀", "AI 教練", "小工具", "設定", "檢查"])
+    if sub == "賽程":
+        tab_season(an)
+    elif sub == "選秀":
         tab_draft(an)
-    with t2:
+    elif sub == "AI 教練":
         tab_coach(an)
-    with t3:
+    elif sub == "小工具":
         tab_widget(an)
-    with t4:
+    elif sub == "設定":
+        if settings:
+            settings()
+    else:
         check.render(an, secrets_info)

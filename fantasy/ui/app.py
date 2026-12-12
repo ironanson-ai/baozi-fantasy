@@ -17,11 +17,15 @@ from fantasy.data.yahoo import YahooClient, YahooError, YahooRateLimit, YahooSou
 from fantasy.data.yahoo_auth import AuthError, TokenManager, auth_url, check_state, exchange_code, make_state
 from fantasy.ui import components as C
 from fantasy.ui import theme
-from fantasy.ui.views import injury, league, more, radar, season, versus, week
+from fantasy.ui.views import league, more, players, versus, week
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-VIEWS = ["本週", "對戰", "雷達", "聯盟", "傷兵", "整季", "更多"]
-ALIASES = {"週報": "聯盟", "檢查": "更多"}
+VIEWS = ["本週", "對戰", "球員", "聯盟", "更多"]
+ICONS = {"本週": ":material/sports_basketball:", "對戰": ":material/swords:", "球員": ":material/groups:",
+         "聯盟": ":material/leaderboard:", "更多": ":material/apps:"}
+# 舊網址 → (畫面, 子分頁)
+ALIASES = {"雷達": ("球員", "搶人"), "傷兵": ("球員", "傷兵"), "整季": ("聯盟", "排名"), "週報": ("聯盟", "週報"),
+           "檢查": ("更多", "檢查")}
 MODES = {"混合": "mix", "本季平均": "season", "近 30 天平均": "recent"}
 LINEUPS = {"每天換": "daily", "每週固定": "weekly"}
 BUNDLE_TTL = 55
@@ -58,16 +62,14 @@ def shared_tm(refresh_token: str, cid: str, csec: str, ruri: str) -> TokenManage
 
 # ---------- 登入 ----------
 def login_page(cid: str, csec: str, ruri: str, note: str | None = None):
-    C.md('<div style="text-align:center;margin:2.2rem 0 1rem 0"><div style="font-size:3rem">🏀</div>'
-         '<div style="font-size:1.5rem;font-weight:800;margin-top:.3rem">包子 Fantasy 分析</div>'
-         '<div class="bz-note" style="font-size:.88rem">Yahoo Fantasy NBA 即時分析：本週對戰預測、自由球員推薦、'
-         '任選兩隊對戰模擬、被丟球員雷達、賣高買低、聯盟週報、整季與季後賽模擬</div></div>')
+    C.md('<div class="bz-login"><div class="ball">🏀</div><div class="t">包子 Fantasy</div>'
+         '<div class="s">打開就知道這週會不會贏<br>今天該簽誰、換誰上場，一眼看懂</div></div>')
     if note:
         st.error(note)
     if cid and csec and ruri:
         st.link_button("用 Yahoo 帳號登入", auth_url(cid, ruri, make_state(csec)), type="primary",
                        use_container_width=True)
-        C.note("會開新分頁到 Yahoo，同意授權後自動回到 App，之後用那個新分頁。")
+        C.note("會開新分頁到 Yahoo，同意授權後自動回到 App，之後用那個新分頁。", show=True)
     else:
         st.info("還沒設定 Yahoo 金鑰（Secrets），可以先看示範。設定方法請看說明文件。")
     if st.button("先看示範（虛構聯盟）", use_container_width=True):
@@ -81,7 +83,7 @@ def password_gate():
     pw = secret("APP_PASSWORD")
     if not pw or st.session_state.get("pw_ok"):
         return
-    C.md('<div style="text-align:center;margin:2.5rem 0 1rem 0;font-size:1.3rem;font-weight:800">🏀 包子 Fantasy 分析</div>')
+    C.md('<div class="bz-login"><div class="ball">🏀</div><div class="t">包子 Fantasy</div></div>')
     x = st.text_input("密碼", type="password")
     if x and hmac.compare_digest(x, pw):
         st.session_state["pw_ok"] = True
@@ -164,60 +166,110 @@ def refresh_all():
 
 
 # ---------- 側邊欄 ----------
-def sidebar(src):
+def settings_values():
+    """設定存在網址參數裡（加到主畫面後也記得）。"""
+    mode = qp("mode", "mix")
+    mode = mode if mode in MODES.values() else "mix"
+    lineup = qp("lu", "daily")
+    lineup = lineup if lineup in LINEUPS.values() else "daily"
+    return mode, lineup, qp("at", "1") == "1", qp("auto", "0") == "1"
+
+
+def settings_ui(src):
+    """「更多 → 設定」裡的設定畫面。"""
     demo = getattr(src, "demo", False)
-    with st.sidebar:
-        st.markdown("### ⚙️ 設定")
-        leagues = st.session_state.get("leagues") or []
-        if not demo and len(leagues) > 1:
-            keys = [x["key"] for x in leagues]
-            cur = qp("lg", keys[0])
-            sel = st.selectbox("聯盟", keys, index=keys.index(cur) if cur in keys else 0,
-                               format_func=lambda k: next(x["name"] for x in leagues if x["key"] == k))
-            if sel != cur:
-                st.query_params["lg"] = sel
-                st.rerun()
-        mode_lbl = {v: k for k, v in MODES.items()}.get(qp("mode", "mix"), "混合")
-        mode = MODES[st.radio("預測依據", list(MODES), index=list(MODES).index(mode_lbl),
-                              help="混合＝本季 60%＋近 30 天 40%")]
-        lu_lbl = {v: k for k, v in LINEUPS.items()}.get(qp("lu", "daily"), "每天換")
-        lineup = LINEUPS[st.radio("換陣容方式", list(LINEUPS), index=list(LINEUPS).index(lu_lbl),
-                                  help="對照你的聯盟設定：大部分是「每天換」。")]
-        add_today = st.toggle("新簽的人今天就能上", value=qp("at", "1") == "1",
-                              help="Yahoo 自由球員通常簽了當天就能上（比賽還沒開打的話）。")
-        auto = st.toggle("每 2 分鐘自動更新", value=qp("auto", "0") == "1")
-        if st.button("🔄 馬上更新", use_container_width=True):
-            refresh_all()
+    mode, lineup, add_today, auto = settings_values()
+    leagues = st.session_state.get("leagues") or []
+    if not demo and len(leagues) > 1:
+        keys = [x["key"] for x in leagues]
+        cur = qp("lg", keys[0])
+        sel = st.selectbox("聯盟", keys, index=keys.index(cur) if cur in keys else 0,
+                           format_func=lambda k: next(x["name"] for x in leagues if x["key"] == k))
+        if sel != cur:
+            st.query_params["lg"] = sel
             st.rerun()
-        if demo:
-            if st.button("離開示範", use_container_width=True):
-                del st.query_params["demo"]
-                st.rerun()
-        elif "token" in st.session_state and st.button("登出", use_container_width=True):
-            for k in ("token", "tm", "analysis", "new_refresh"):
-                st.session_state.pop(k, None)
-            st.rerun()
-        C.note("比分每 60 秒、陣容 5 分鐘、球員數據 30 分鐘更新一次；讀過的資料會保留，再打開會很快。")
-    for k, v in (("mode", mode), ("lu", lineup), ("at", "1" if add_today else "0"), ("auto", "1" if auto else "0")):
+    inv_m = {v: k for k, v in MODES.items()}
+    inv_l = {v: k for k, v in LINEUPS.items()}
+    m2 = MODES[st.segmented_control("預測依據", list(MODES), default=inv_m[mode], key="set_mode",
+                                    help="混合＝本季 60%＋近 30 天 40%") or inv_m[mode]]
+    l2 = LINEUPS[st.segmented_control("換陣容方式", list(LINEUPS), default=inv_l[lineup], key="set_lu",
+                                      help="對照你的聯盟設定：大部分是「每天換」。") or inv_l[lineup]]
+    a2 = st.toggle("新簽的人今天就能上", value=add_today, key="set_at",
+                   help="Yahoo 自由球員通常簽了當天就能上（比賽還沒開打的話）。")
+    u2 = st.toggle("每 2 分鐘自動更新", value=auto, key="set_auto")
+    changed = False
+    for k, v in (("mode", m2), ("lu", l2), ("at", "1" if a2 else "0"), ("auto", "1" if u2 else "0")):
         if qp(k) != v:
             st.query_params[k] = v
-    return mode, lineup, add_today, auto
+            changed = True
+    if changed:
+        st.rerun()
+    C.note("比分每 60 秒、陣容 5 分鐘、球員數據 30 分鐘更新一次；讀過的資料會保留，再打開會很快。")
+    if demo:
+        if st.button("離開示範", use_container_width=True):
+            del st.query_params["demo"]
+            st.rerun()
+    elif "token" in st.session_state and st.button("登出", use_container_width=True):
+        for k in ("token", "tm", "analysis", "new_refresh"):
+            st.session_state.pop(k, None)
+        st.rerun()
+
+
+# ---------- 導覽 ----------
+def _init_nav():
+    if "nav" in st.session_state:
+        return
+    v = qp("v", VIEWS[0])
+    if v in ALIASES:
+        v, sub = ALIASES[v]
+        st.query_params["s"] = sub
+    st.session_state["nav"] = v if v in VIEWS else VIEWS[0]
+    st.session_state["_prev_nav"] = st.session_state["nav"]
+
+
+def _keep_nav():
+    if st.session_state.get("nav") is None:
+        st.session_state["nav"] = st.session_state.get("_prev_nav", VIEWS[0])
+    st.session_state["_prev_nav"] = st.session_state["nav"]
+
+
+def go(dest: str, state: dict | None = None):
+    """從卡片跳到某個畫面（例如「球員 › 搶人」）；state 會先寫進 session_state（例如預先選好交易）。"""
+    for k, v in (state or {}).items():
+        st.session_state[k] = v
+    view, _, sub = dest.partition(" › ")
+    if view in VIEWS:
+        st.session_state["nav"] = st.session_state["_prev_nav"] = view
+    if sub:
+        st.session_state[f"sub_{view}"] = st.session_state[f"_prev_sub_{view}"] = sub
+        st.query_params["s"] = sub
+
+
+def nav() -> str:
+    """底部固定導覽列。"""
+    _init_nav()
+    view = st.segmented_control("畫面", VIEWS, key="nav", on_change=_keep_nav, label_visibility="collapsed",
+                                format_func=lambda x: f"{ICONS[x]} {x}") or VIEWS[0]
+    if qp("v") != view:
+        st.query_params["v"] = view
+    return view
 
 
 # ---------- 主程式 ----------
 def main():
     theme.inject()
     src, info = get_source()
-    mode, lineup, add_today, auto = sidebar(src)
+    mode, lineup, add_today, auto = settings_values()
     demo = getattr(src, "demo", False)
     rt = st.session_state.get("new_refresh")
     if rt and not info.get("has_refresh") and not demo:
         with st.expander("📱 讓手機打開就自動登入（設定一次就好）", expanded=True):
             st.write("把下面這一行貼到 Streamlit 的 Secrets 最後一行並儲存，App 會重開：")
             st.code(f'YAHOO_REFRESH_TOKEN = "{rt}"', language="toml")
-            C.note("貼好後記得把 App 設成私人（Settings → Sharing），或在 Secrets 加 APP_PASSWORD。")
+            C.note("貼好後記得把 App 設成私人（Settings → Sharing），或在 Secrets 加 APP_PASSWORD。", show=True)
 
     def content():
+        view = nav()
         try:
             with st.spinner("讀取聯盟資料…"):
                 an = get_analysis(src, mode, lineup)
@@ -225,36 +277,27 @@ def main():
             st.error("Yahoo 暫時限制讀取（999），等幾分鐘再試，自動更新先不要開。")
             return
         except YahooError as e:
-            st.error(f"讀取 Yahoo 資料失敗（{e}）。可以到「檢查」畫面看看是哪一項出問題。")
+            st.error(f"讀取 Yahoo 資料失敗（{e}）。可以到「更多 → 檢查」看看是哪一項出問題。")
             return
         b = an.b
         c1, c2 = st.columns([6, 1], vertical_alignment="center")
         with c1:
-            C.header(b.league.name, b.team_name(b.me), demo, b.now)
-        if c2.button("🔄", help="馬上更新", key="refresh_top"):
+            C.header(b.league.name, b.team_name(b.me), demo, b.now, b.me)
+        if c2.button("", icon=":material/refresh:", help="馬上更新", key="refresh_top", use_container_width=True):
             refresh_all()
             st.rerun()
-        cur = ALIASES.get(qp("v", VIEWS[0]), qp("v", VIEWS[0]))
-        cur = cur if cur in VIEWS else VIEWS[0]
-        view = st.segmented_control("畫面", VIEWS, default=cur, key="view_sel", label_visibility="collapsed") or cur
-        if view != qp("v"):
-            st.query_params["v"] = view
         for w in b.warnings:
-            C.note(f"⚠️ {C.esc(w)}")
+            C.note(f"⚠️ {C.esc(w)}", show=True)
         if view == "本週":
-            week.render(an, add_today)
+            week.render(an, add_today, go)
         elif view == "對戰":
             versus.render(an)
-        elif view == "雷達":
-            radar.render(an)
+        elif view == "球員":
+            players.render(an, add_today)
         elif view == "聯盟":
-            league.render(an)
-        elif view == "傷兵":
-            injury.render(an)
-        elif view == "整季":
-            season.render(an)
+            league.render(an, go)
         else:
-            more.render(an, info)
+            more.render(an, info, lambda: settings_ui(src))
 
     if auto:
         st.fragment(run_every=120)(content)()

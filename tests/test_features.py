@@ -69,3 +69,37 @@ def test_review_records_managers_trend(analysis):
     assert analysis.hot_pickups()
     assert analysis.next_week()["fa"] is not None
     assert not analysis.errors, analysis.errors
+
+
+def test_scout_report(analysis, bundle):
+    """球探報告：排名、強弱、傷兵健康戰力、交易建議，文字版可以分享。"""
+    from fantasy.analysis import scout as S
+    b = bundle
+    opp = b.my_matchup.opponent(b.me)
+    r = analysis.scout(opp)
+    assert r and r["team"] == opp
+    assert r["strong"] and r["weak"]
+    assert all(1 <= x["rank"] <= r["n"] for x in r["strong"] + r["weak"])
+    assert r["trade"] is not None and r["trade"]["my_weak"]
+    for x in r["trade"]["fixers"]:
+        assert b.owner_of(x["key"]) == opp
+    for x in r["trade"]["wants"]:
+        assert b.owner_of(x["key"]) == b.me
+    if r["injured"]:
+        assert r["healthy_rank"] is None or 1 <= r["healthy_rank"] <= r["n"]
+    txt = S.text(b, r)
+    assert b.team_name(opp) in txt and "強項" in txt
+    me = analysis.scout(b.me)
+    assert me and me["trade"] is None
+
+
+def test_weekly_allplay_and_radar(analysis, bundle):
+    """聯盟數據：每週全聯盟勝率介於 0~1；雷達圖畫得出來。"""
+    from fantasy.ui import components as C
+    wa = analysis.weekly_allplay()
+    assert wa, "示範聯盟應該有打完的週次"
+    for w, d in wa.items():
+        assert set(d) <= set(bundle.teams)
+        assert all(0 <= p <= 1 for p in d.values())
+    svg = C.radar(["A", "B", "C", "D"], [("我", [1, .5, .2, 0], "#FF7A1A"), ("他", [.3, .9, .6, .4], "#4C8DFF")])
+    assert svg.count("<polygon") >= 6 and "我" in svg

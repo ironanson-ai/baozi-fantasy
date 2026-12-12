@@ -161,6 +161,18 @@ class Analysis:
     def my_weeks(self) -> list[dict]:
         return self._get("my_weeks", lambda: L.my_weeks(self.b, self.scoreboards()), [])
 
+    def weekly_allplay(self) -> dict[int, dict]:
+        """每一週（已結束）每隊跟全聯盟比的勝率：{week: {team: pct}}。"""
+        def calc():
+            out = {}
+            for w, ms in sorted(self.past_scoreboards().items()):
+                if not ms or any(m.status != "postevent" for m in ms):
+                    continue
+                ap = L.week_allplay(self.b.league.categories, ms)
+                out[w] = {t: x["pct"] for t, x in ap.items()}
+            return out
+        return self._get("weekly_allplay", calc, {})
+
     def actual_strengths(self):
         return self._get("actual_strengths", lambda: L.actual_season(self.b, self.past_scoreboards()))
 
@@ -225,14 +237,17 @@ class Analysis:
             start = [i for i in issues if i["kind"] == "start"]
             if bench or start:
                 names = "、".join(i["player"].name for i in bench[:2])
-                out.append({"icon": "📋", "tone": "warn", "view": "本週",
+                out.append({"icon": "📋", "tone": "warn", "dest": "", "short": "先發可以調整",
+                            "faces": [{"p": i["player"], "mark": "↑", "tone": "good"} for i in bench[:3]]
+                            + [{"p": i["player"], "mark": "↓", "tone": "bad", "out": True} for i in start[:2]],
                             "title": "今天的先發可以調整",
                             "detail": (f"{names} 有比賽卻坐板凳" if bench else "")
                             + ("；" if bench and start else "")
                             + (f"{len(start)} 人沒比賽或缺陣卻佔先發" if start else "")})
             for i in issues:
                 if i["kind"] == "il":
-                    out.append({"icon": "🏥", "tone": "info", "view": "傷兵",
+                    out.append({"icon": "🏥", "tone": "info", "dest": "球員 › 傷兵", "short": "可以移到 IL",
+                                "faces": [{"p": i["player"], "mark": "IL", "tone": "info"}],
                                 "title": f"{i['player'].name} 可以移到 IL", "detail": "空出名單位置，多簽一個人"})
                     break
             left = self.adds_left()
@@ -241,23 +256,33 @@ class Analysis:
             if good and left != 0:
                 r = good[0]
                 p, d = b.players.get(r["add"]), b.players.get(r["drop"])
-                out.append({"icon": "➕", "tone": "good", "view": "本週",
+                out.append({"icon": "➕", "tone": "good", "dest": "球員 › 簽誰",
+                            "short": f"簽 {p.name.split()[-1] if p else '?'}",
+                            "faces": [{"p": p, "mark": "+", "tone": "good"}, {"p": d, "mark": "−", "tone": "bad", "out": True}],
+                            "badge": f"{r['dwin'] * 100:+.0f}%", "badge_sub": "勝率",
                             "title": f"簽 {p.name if p else '?'}、丟 {d.name if d else '?'}",
                             "detail": f"本週預估多拿 {r['delta']:+.2f} 個類別，勝率 {r['dwin'] * 100:+.0f}%"})
             elif left == 0:
-                out.append({"icon": "⛔", "tone": "info", "view": "本週",
+                out.append({"icon": "⛔", "tone": "info", "dest": "", "short": "本週簽人用完了",
                             "title": "本週簽人次數用完了", "detail": "下週一重新計算"})
             hot = [r for r in self.drop_radar(2.0)["rows"] if r["hot"]]
             if hot:
                 r = hot[0]
                 when = "waiver 中，可以先送 claim" if r["status"] == "waivers" else "現在就能簽"
-                out.append({"icon": "🔥", "tone": "good", "view": "雷達",
+                hp = b.players.get(r["key"]) if r.get("key") else None
+                out.append({"icon": "🔥", "tone": "good", "dest": "球員 › 搶人",
+                            "short": f"{r['name'].split()[-1]} 剛被丟",
+                            "faces": [{"p": hp, "mark": "🔥", "tone": "warn"}] if hp else [],
+                            "badge": "waiver" if r["status"] == "waivers" else "可簽", "badge_sub": f"還有 {len(hot) - 1} 人" if len(hot) > 1 else "",
                             "title": f"{r['name']} 剛被丟" + (f"（還有 {len(hot) - 1} 人）" if len(hot) > 1 else ""),
                             "detail": f"比你名單最弱的人好，{when}"})
             hotp = [r for r in self.hot_pickups() if (r["delta"] or 0) >= 8]
             if hotp:
                 p = b.players.get(hotp[0]["key"])
-                out.append({"icon": "🚀", "tone": "good", "view": "雷達",
+                out.append({"icon": "🚀", "tone": "good", "dest": "球員 › 搶人",
+                            "short": f"{p.name.split()[-1] if p else '?'} 被搶中",
+                            "faces": [{"p": p, "mark": "↗", "tone": "good"}] if p else [],
+                            "badge": f"+{hotp[0]['delta']:.0f}%", "badge_sub": "持有率",
                             "title": f"{p.name if p else '?'} 持有率暴漲 +{hotp[0]['delta']:.0f}%",
                             "detail": "大家正在搶，還是自由球員"})
             try:
@@ -267,19 +292,25 @@ class Analysis:
             if mine_news:
                 x = mine_news[0]
                 p = b.players.get(x["keys"][0]) if x["keys"] else None
-                out.append({"icon": "📰", "tone": "info", "view": "雷達",
+                out.append({"icon": "📰", "tone": "info", "dest": "球員 › 新聞",
+                            "short": f"{p.name.split()[-1] if p else '球員'} 有新消息",
+                            "faces": [{"p": p, "mark": "!", "tone": "info"}] if p else [],
+                            "badge": x["kind_zh"], "badge_sub": "",
                             "title": f"你的 {p.name if p else '球員'} 有新消息（{x['kind_zh']}）",
                             "detail": x["headline"][:60]})
             sh = self.shooting(with_baseline=False)
             if sh["sell"]:
                 r = sh["sell"][0]
-                out.append({"icon": "💰", "tone": "info", "view": "雷達",
+                out.append({"icon": "💰", "tone": "info", "dest": "球員 › 手感",
+                            "short": f"{r['player'].name.split()[-1]} 手感正熱",
+                            "faces": [{"p": r["player"], "mark": "🔥", "tone": "warn"}],
+                            "badge": "趁高賣", "badge_sub": "",
                             "title": f"{r['player'].name} 手感正熱", "detail": "命中率高於平常、出手沒變多，適合趁高交易"})
             mp = self.my_proj()
             if mp:
                 tight = [r["cat"].abbr for r in mp.rows if TH.win_tight_low <= r["pw"] <= TH.win_tight_high]
                 if tight:
-                    out.append({"icon": "⚡", "tone": "info", "view": "本週",
+                    out.append({"icon": "⚡", "tone": "info", "dest": "",
                                 "title": f"拉鋸類別：{'、'.join(tight)}", "detail": "勝負還沒定，最值得補強"})
             return out
         return self._get(("actions", add_today), calc, [])
@@ -355,6 +386,10 @@ class Analysis:
 
     def trade_message(self, partner: str, give: tuple, get: tuple) -> str:
         return trade.message(self.b, partner, list(give), list(get), self.strengths())
+
+    def scout(self, team: str):
+        from fantasy.analysis import scout as S
+        return self._get(("scout", team), lambda: S.scout(self, team))
 
     def review(self):
         return self._get("review", lambda: review.last_week(self.b, self.past_scoreboards(), self.transactions()))

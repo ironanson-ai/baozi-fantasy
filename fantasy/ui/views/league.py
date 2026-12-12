@@ -1,4 +1,4 @@
-"""聯盟：週報、上週複盤、紀錄榜、經理側寫。"""
+"""聯盟：排名、強弱、週報、紀錄、經理。"""
 from __future__ import annotations
 
 from urllib.parse import quote
@@ -6,6 +6,7 @@ from urllib.parse import quote
 import streamlit as st
 
 from fantasy.ui import components as C
+from fantasy.ui.views import data, season
 
 
 def tab_report(an):
@@ -29,7 +30,7 @@ def tab_report(an):
     url = "https://line.me/R/share?text=" + quote(text)
     if len(url) > 7500:
         url = "https://line.me/R/share?text=" + quote("\n".join(text.split("\n")[:24]) + "\n…完整版請看 App")
-    st.link_button("💬 分享到 LINE", url, use_container_width=True, type="primary")
+    st.link_button("分享到 LINE", url, icon=":material/share:", use_container_width=True, type="primary")
     with st.expander("複製文字"):
         st.code(text, language=None, wrap_lines=True)
 
@@ -50,15 +51,17 @@ def tab_review(an):
              ("上場場次", f"{ms if ms >= 0 else '–'} vs {os_ if os_ >= 0 else '–'}", "我 vs 對手",
               "good" if ms >= os_ else "bad"),
              ("坐板凳浪費", f"{mb if mb >= 0 else '–'} 場", f"對手 {ob if ob >= 0 else '–'} 場", "bad" if mb > 0 else "good")])
-    rows = []
-    for r in rv["rows"]:
-        c = r["cat"]
-        pill = {"win": ("贏", "good"), "loss": ("輸", "bad"), "tie": ("平", "warn")}[r["result"]]
-        close = " ⚡" if r["close"] else ""
-        rows.append([f"<b>{C.esc(c.abbr)}</b>", C.esc(C.catv(c, r["me"])), C.esc(C.catv(c, r["opp"])),
-                     C.pill(pill[0] + close, pill[1])])
-    C.section("各類別結果", "⚡ 代表差距很小")
-    C.table(["類別", "我", "對手", "結果"], rows, ["l", "r", "r", "c"], raw=True)
+    C.section("各類別結果", "⚡ 代表差一點點")
+    groups = []
+    for res_, lbl, tone in (("win", "贏", "good"), ("tie", "平", "warn"), ("loss", "輸", "bad")):
+        lst = [r for r in rv["rows"] if r["result"] == res_]
+        if lst:
+            groups.append(f'<div class="sub" style="margin:.2rem 0"><b>{lbl} {len(lst)} 項</b>　'
+                          + "".join(C.pill(r["cat"].abbr + (" ⚡" if r["close"] else ""), tone) for r in lst) + "</div>")
+    C.md(f'<div class="bz-card">{"".join(groups)}</div>')
+    with st.expander("看每一項的數字"):
+        C.table(["類別", "我", "對手"], [[f"<b>{C.esc(r['cat'].abbr)}</b>", C.esc(C.catv(r["cat"], r["me"])),
+                                         C.esc(C.catv(r["cat"], r["opp"]))] for r in rv["rows"]], ["l", "r", "r"], raw=True)
     if rv["benched_who"]:
         C.section("可惜坐板凳的人", "那天先發還有空位，他有比賽卻沒排上")
         C.player_rows([{"p": b.players.get(k), "right": f"{n} 場", "right_sub": "有比賽沒上", "right_tone": "bad"}
@@ -108,12 +111,13 @@ def tab_records(an):
 
 def tab_managers(an):
     b = an.b
-    C.note("從最近的換人紀錄看每位經理的習慣。很久沒動的隊伍，通常是談交易的好對象。")
+    C.note("從最近的換人紀錄看每位經理的習慣：⏱ 是上次操作、🕗 是最常操作的時間（台灣時間）、右邊是 14 天內簽了幾個人。"
+           "很久沒動的隊伍，通常是談交易的好對象。")
     items = []
     for m in an.managers():
         t = b.teams.get(m["team"])
-        last = f"上次操作 {C.ago(m['last'], b.now)}" if m["last"] else "最近沒有操作紀錄"
-        peak = f"　常在 {m['peak_hour']} 點左右操作" if m["peak_hour"] is not None else ""
+        last = f"⏱ {C.ago(m['last'], b.now)}" if m["last"] else "⏱ 很久沒動"
+        peak = f"　🕗 常在 {m['peak_hour']} 點" if m["peak_hour"] is not None else ""
         items.append({"title": b.team_name(m["team"]) + (" ⭐" if m["team"] == b.me else ""),
                       "avatar_html": C.avatar(b.team_name(m["team"]), m["team"], t.logo if t else ""),
                       "pills": [(m["style"], m["tone"])] + ([(f"經理 {t.manager}", "")] if t and t.manager else []),
@@ -121,13 +125,184 @@ def tab_managers(an):
     C.player_rows(items)
 
 
-def render(an):
-    t1, t2, t3, t4 = st.tabs(["週報", "上週複盤", "紀錄榜", "經理側寫"])
-    with t1:
-        tab_report(an)
-    with t2:
-        tab_review(an)
-    with t3:
-        tab_records(an)
-    with t4:
+def _fmt(c, v) -> str:
+    return "–" if v is None else C.catv(c, v)
+
+
+def _rank_pill(rank: int, n: int) -> str:
+    tone = "good" if rank <= max(3, n // 3) else ("bad" if rank > n - max(3, n // 3) else "")
+    return f'<span class="bz-pill {tone}">第 {rank} 名</span>'
+
+
+def tab_scout(an, go=None):
+    from fantasy.analysis import scout as S
+    from fantasy.ui.runtime import ai_key, ai_model
+    b = an.b
+    if not an.ready:
+        st.error("NBA 賽程讀取失敗，暫時無法分析。")
+        return
+    teams = [t for t in b.teams if t != b.me] + [b.me]
+    opp = b.my_matchup.opponent(b.me) if b.my_matchup else teams[0]
+    if st.session_state.get("scout_team") not in teams:
+        st.session_state["scout_team"] = opp
+    t = st.selectbox("看哪一隊", teams, key="scout_team",
+                     format_func=lambda k: b.team_name(k) + ("（這週對手）" if k == opp else ("（我）" if k == b.me else "")))
+    with st.spinner("整理球探報告…"):
+        an.scoreboards()
+        r = an.scout(t)
+    if not r:
+        C.empty("資料不足，暫時無法分析這一隊")
+        return
+    n = r["n"]
+    team = b.teams.get(t)
+    w, l, ti = r["record"]
+    mg = r["manager"]
+    chips = [C.chip("排名", f"#{r['standing']}" if r["standing"] else "–"),
+             C.chip("戰績", f"{int(w or 0)}-{int(l or 0)}-{int(ti or 0)}"),
+             C.chip("戰力", f"#{r['power_rank']}" if r["power_rank"] else "–")]
+    form = []
+    for lbl, x in (("上週", r["last"]), ("本週", r["cur"])):
+        if x:
+            res = "贏" if x["w"] > x["l"] else ("輸" if x["l"] > x["w"] else "平")
+            tone = "good" if x["w"] > x["l"] else ("bad" if x["l"] > x["w"] else "warn")
+            form.append(f'<span class="bz-pill {tone}">{lbl} {x["w"]}-{x["l"]}-{x["t"]} {res}</span>'
+                        f'<span class="bz-fresh">vs {C.esc(b.team_name(x["opp"]))}</span>　')
+    C.md(f'<div class="bz-card"><div style="display:flex;align-items:center;gap:.7rem">'
+         f'{C.avatar(b.team_name(t), t, team.logo if team else "", large=True)}<div style="min-width:0">'
+         f'<div style="font-size:1.08rem;font-weight:800">{C.esc(b.team_name(t))}</div>'
+         + (f'<span class="bz-pill {mg["tone"]}">{C.esc(mg["style"])}</span>' if mg else "")
+         + f'</div></div><div class="meta" style="display:flex;gap:.4rem;margin-top:.6rem;flex-wrap:wrap">{"".join(chips)}</div>'
+         + (f'<div style="margin-top:.5rem">{"".join(form)}</div>' if form else "") + "</div>")
+
+    def faces(players, show_val=None):
+        out = []
+        for x in players:
+            p = b.players.get(x["key"])
+            if not p:
+                continue
+            v = ""
+            if show_val is not None and x.get("season") is not None:
+                v = f' <span class="bz-fresh">{C.esc(_fmt(show_val, x["season"]))}'
+                if x.get("recent") is not None and show_val.kind == "pct":
+                    v += f'→<b style="color:{C.prob_color(0.5 + (x["recent"] - x["season"]) * 8)}">{C.esc(_fmt(show_val, x["recent"]))}</b>'
+                v += "</span>"
+            out.append(f'{C.face(p, small=True)}<span>{C.esc(p.name.split()[-1])}</span>{v}')
+        return f'<div class="bz-ben" style="color:#B4BAC5">{"".join(out)}</div>' if out else ""
+
+    if r["strong"]:
+        C.section("強項", "這隊在全聯盟名次最好的類別（現在陣容的一般週預估），下面是撐起這一項的人。")
+        C.player_rows([{"title": x["cat"].zh, "badge": x["cat"].abbr, "badge_color": C.WIN, "p": None,
+                        "sub": faces(x["players"]), "right": f"#{x['rank']}", "right_sub": f"共 {n} 隊", "right_tone": "good"}
+                       for x in r["strong"]])
+    if r["weak"]:
+        C.section("弱項", "名次最差的類別，下面是拖累的人；命中率類別會顯示「本季 → 近 30 天」。")
+        C.player_rows([{"title": x["cat"].zh, "badge": x["cat"].abbr, "badge_color": C.LOSS, "p": None,
+                        "sub": faces(x["players"], x["cat"]), "right": f"#{x['rank']}", "right_sub": f"共 {n} 隊",
+                        "right_tone": "bad"} for x in r["weak"]])
+    if r["team_fg"] or r["cold"]:
+        C.section("手感", "色條是近 30 天的命中率，白線是平常。")
+        items = []
+        if r["team_fg"]:
+            s0, s1 = r["team_fg"]
+            items.append({"title": "全隊 FG%", "p": None, "badge": "隊", "badge_color": C.team_color(t),
+                          "sub": C.cmp_bar("FG%", s1, s0, 0.40, 0.52), "right": f"{(s1 - s0) * 1000:+.0f}",
+                          "right_sub": "千分點", "right_tone": "good" if s1 >= s0 else "bad"})
+        for x in r["cold"] + r["hot"]:
+            items.append({"p": x["player"], "sub": C.cmp_bar("FG%", x["fg_r"], x["fg_b"], 0.35, 0.65),
+                          "right": f"{(x['fg_r'] - x['fg_b']) * 1000:+.0f}", "right_sub": "千分點",
+                          "right_tone": "good" if x["fg_r"] >= x["fg_b"] else "bad"})
+        C.player_rows(items)
+    if r["injured"]:
+        C.section("傷兵", "健康回來的戰力：假設這些人全部回來、照平常上場，對聯盟每一隊的平均勝率排名。")
+        items = []
+        for x in r["injured"]:
+            p = b.players.get(x["key"])
+            icon, zh = C.injury_zh(x["detail"])
+            gp = f'<span class="bz-fresh">本季 {int(x["gp"])} 場</span>' if x.get("gp") else ""
+            items.append({"p": p, "pills": [(C.status_zh(x["status"]) if x["status"] else "傷兵", "bad")],
+                          "sub": f'<span class="bz-inj">{icon} {C.esc(zh)}</span><span class="bz-back{"" if x["ret"] else " no"}">'
+                                 f'⏱ {C.back_in(x["ret"], b.today)}</span> {gp}'})
+        C.player_rows(items)
+        if r["healthy_rank"] and r["power_rank"]:
+            up = r["power_rank"] - r["healthy_rank"]
+            C.tiles([("現在戰力", f"#{r['power_rank']}", C.pct(r["power"])),
+                     ("健康回來", f"#{r['healthy_rank']}", C.pct(r["healthy_power"]), "good" if up > 0 else ""),
+                     ("差距", f"{up:+d}", "名", "good" if up > 0 else "")])
+
+    tr = r["trade"]
+    if tr:
+        C.section("對你的交易價值", f"你的弱項：{'、'.join(c.abbr for c in tr['my_weak'])}；他的弱項："
+                  f"{'、'.join(c.abbr for c in tr['their_weak'])}。綠色標籤是高於聯盟平均的數字。")
+
+        def stat_pills(lines):
+            return [(f"{x['cat'].abbr} {_fmt(x['cat'], x['v'])}", "good" if x["z"] > 0.5 else ("" if x["z"] > -0.3 else "bad"))
+                    for x in lines]
+        if tr["fixers"]:
+            C.md('<div class="bz-sec" style="margin-top:.3rem"><div class="hd"><span class="bz-pill good">他能補你的</span></div></div>')
+            C.player_rows([{"p": b.players.get(x["key"]), "pills": stat_pills(x["lines"]),
+                            "right": f"+{x['fit']:.1f}", "right_sub": "補強度", "right_tone": "good"} for x in tr["fixers"]])
+        if tr["wants"]:
+            C.md('<div class="bz-sec" style="margin-top:.3rem"><div class="hd"><span class="bz-pill info">他會想要你的</span></div></div>')
+            C.player_rows([{"p": b.players.get(x["key"]), "pills": stat_pills(x["lines"]),
+                            "right": f"+{x['fit']:.1f}", "right_sub": "對他", "right_tone": ""} for x in tr["wants"]])
+        d = tr["deal"]
+        if d:
+            gp, tp = b.players.get(d["give"]), b.players.get(d["get"])
+            col = C.WIN if d["dp"] >= 0.01 else (C.LOSS if d["dp"] <= -0.01 else C.TIE)
+            C.md(f'<div class="bz-card"><div class="bz-legend" style="margin:0 0 .4rem 0"><span>建議交易</span></div>'
+                 f'<div style="display:flex;align-items:center;gap:.5rem">{C.face(gp, "−", "bad")}'
+                 f'<span style="font-weight:700">{C.esc(gp.name.split()[-1])}</span><span class="arr" style="color:#6F7787">⇄</span>'
+                 f'{C.face(tp, "+", "good")}<span style="font-weight:700">{C.esc(tp.name.split()[-1])}</span></div>'
+                 f'<div style="display:flex;gap:.4rem;margin-top:.6rem;flex-wrap:wrap">'
+                 f'<span class="bz-chip">你的戰力 <b style="color:{col}">{d["dp"] * 100:+.1f}%</b></span>'
+                 f'<span class="bz-chip">對方接受 <b>{d["accept"] * 100:.0f}%</b></span></div></div>')
+            if go:
+                st.button("拿去交易評估 ›", key="scout_to_trade", use_container_width=True, type="primary", on_click=go,
+                          args=("對戰 › 交易評估", {"tr_partner": t, f"tr_give_{t}": [d["give"]], f"tr_get_{t}": [d["get"]]}))
+
+    txt = S.text(b, r)
+    C.section("分享")
+    c1, c2 = st.columns(2)
+    c1.link_button("傳到 LINE", icon=":material/share:", url="https://line.me/R/share?text=" + quote(txt), use_container_width=True)
+    key = ai_key()
+    if key:
+        if c2.button("AI 寫成報告", icon=":material/auto_awesome:", use_container_width=True, key=f"scout_ai_{t}"):
+            from fantasy.analysis import ai
+            with st.spinner("AI 撰寫中…"):
+                try:
+                    st.session_state[f"scout_ai_txt_{t}"] = ai.chat(key, [{"role": "user", "content": S.ai_prompt(b, r)}],
+                                                                     model=ai_model(), max_tokens=900)
+                except ai.AIError as e:
+                    st.error(f"AI 暫時無法使用：{e}")
+    else:
+        c2.button("AI 寫成報告", icon=":material/auto_awesome:", use_container_width=True, disabled=True, key="scout_ai_off",
+                  help="在 Secrets 加 ANTHROPIC_API_KEY 就能用")
+    ai_txt = st.session_state.get(f"scout_ai_txt_{t}")
+    with st.expander("報告文字（可以複製）", expanded=bool(ai_txt), icon=":material/content_copy:"):
+        st.code(ai_txt or txt, language=None, wrap_lines=True)
+        if ai_txt:
+            st.link_button("把 AI 版傳到 LINE", icon=":material/share:", url="https://line.me/R/share?text=" + quote(ai_txt), use_container_width=True)
+    with st.expander("全部經理的換人習慣", icon=":material/badge:"):
         tab_managers(an)
+
+
+def render(an, go=None):
+    if st.query_params.get("s") == "強弱":  # 舊網址
+        st.query_params["s"] = "數據"
+    sub = C.subnav("聯盟", ["排名", "數據", "球探", "週報", "紀錄"])
+    if sub in ("排名", "數據"):
+        if not an.ready:
+            st.error("NBA 賽程讀取失敗，暫時無法計算。")
+            return
+        with st.spinner("讀取整季的每週對戰…"):
+            an.scoreboards()
+    if sub == "排名":
+        season.tab_power(an)
+    elif sub == "球探":
+        tab_scout(an, go)
+    elif sub == "數據":
+        data.render(an)
+    elif sub == "週報":
+        tab_report(an)
+    else:
+        tab_records(an)

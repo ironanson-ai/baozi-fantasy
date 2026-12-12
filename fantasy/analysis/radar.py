@@ -77,7 +77,7 @@ def shooting_radar(b, baseline: dict | None = None, min_fga: float = 5.0) -> dic
         "buy": sorted(buy, key=lambda r: r["luck"])[:12],
         "rise": sorted(rise, key=lambda r: -r["role"])[:10],
         "cold_fa": sorted(cold_fa, key=lambda r: r["luck"])[:8],
-        "has_fg": has_fg, "has_ft": has_ft, "n": len(rows),
+        "has_fg": has_fg, "has_ft": has_ft, "n": len(rows), "rows": rows,
     }
 
 

@@ -13,19 +13,22 @@ from fantasy.core.projection import (TeamProj, cat_bases, cat_dist, project_matc
 
 
 # ---------- 一般週（每人約 3.5 場） ----------
-def typical_proj(ctx, spots, games: float = MODEL.typical_games) -> TeamProj:
+def typical_proj(ctx, spots, games: float = MODEL.typical_games, healthy: bool = False) -> TeamProj:
+    """一般週的預估。healthy=True：假設傷兵（含 IL）全部健康回來。"""
     lg = ctx.league
     bases, pairs = cat_bases(lg.categories)
     items = []
     for s in spots:
-        if s.on_il:
+        if s.on_il and not healthy:
             continue
         p, r = ctx.players.get(s.player_key), ctx.rates.get(s.player_key)
         if not p or not r:
             continue
         inj = ctx.injuries.get(norm_name(p.name))
         st = (p.status or "").upper()
-        if st in OUT_STATUS or (inj and "out" in inj.status.lower()):
+        if healthy:
+            a = 1.0
+        elif st in OUT_STATUS or (inj and "out" in inj.status.lower()):
             ret = inj.return_date if inj else None
             a = 0.5 if ret and (ret - ctx.today).days <= 7 else 0.0
         elif st in DOUBT_STATUS:

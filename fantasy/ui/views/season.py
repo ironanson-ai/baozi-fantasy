@@ -9,12 +9,15 @@ from fantasy.ui import components as C
 
 
 def _rank_bg(rank: int, n: int) -> str:
-    if n <= 1:
+    """名次底色：前三分之一綠、後三分之一紅、中間幾乎透明；越前／越後顏色越飽和。"""
+    if not rank or n <= 1:
         return "transparent"
     x = (rank - 1) / (n - 1)
-    if x <= 0.5:
-        return f"rgba(31,157,85,{0.34 * (1 - x / 0.5):.2f})"
-    return f"rgba(214,69,69,{0.30 * ((x - 0.5) / 0.5):.2f})"
+    if x <= 0.34:
+        return f"rgba(34,197,94,{0.16 + 0.5 * (0.34 - x) / 0.34:.2f})"
+    if x >= 0.66:
+        return f"rgba(242,84,91,{0.14 + 0.46 * (x - 0.66) / 0.34:.2f})"
+    return "rgba(255,255,255,.04)"
 
 
 def _short(name: str, n: int) -> str:
@@ -38,6 +41,9 @@ def tab_weeks(an):
     C.tiles([("已結束", f"{wins}-{len(done) - wins}", "週勝-負"),
              ("本週勝率", next((C.pct(r["p_win"]) for r in weeks if r["week"] == b.league.current_week and "p_win" in r), "–"), ""),
              ("剩下預估", f"{sum(r['p_win'] for r in fut):.1f}", f"週勝（共 {len(fut)} 週）")])
+    C.md(C.season_strip(weeks, b.league.current_week)
+         + '<div class="bz-legend"><span><i class="lg g"></i>贏 <i class="lg r"></i>輸</span><span>數字＝之後的勝率</span>'
+           '<span>橘框＝本週</span></div>')
     items = []
     for r in weeks:
         cur = r["week"] == b.league.current_week
@@ -51,9 +57,10 @@ def tab_weeks(an):
         elif "p_win" in r:
             gm, go = r["games"]
             items.append({"title": title, "badge": f"W{r['week']}", "badge_color": C.prob_color(r["p_win"]) if cur else "#94A3B8",
-                          "sub": f"預估 {r['exp'][0]:.1f} : {r['exp'][1]:.1f}　上場 {gm:.0f} vs {go:.0f} 場",
+                          "sub": f"{C.mini_bar(r['p_win'])} 上場 {gm:.0f} : {go:.0f}",
                           "right": C.pct(r["p_win"]), "right_sub": "勝率", "right_tone": C.prob_tone(r["p_win"])})
-    C.player_rows(items)
+    with st.expander("每一週的對手和比分"):
+        C.player_rows(items)
     C.note("未來週次用真實 NBA 賽程和現在的陣容預估；越遠的週次變數越多。")
     fut2 = [r for r in weeks if "mp" in r]
     if fut2:
@@ -82,13 +89,12 @@ def tab_power(an):
             pills.append((f"戰績 {int(s.get('w', 0))}-{int(s.get('l', 0))}-{int(s.get('t', 0))}", ""))
         if luck is not None and abs(luck) >= 0.05:
             pills.append((f"運氣 {luck * 100:+.0f}%", "good" if luck > 0 else "bad"))
-        sub = (f"季後賽 {C.mini_bar(sm.get('playoff', 0))}<b>{C.pct(sm.get('playoff'))}</b>　預估第 {sm.get('rank', 0):.1f} 名"
-               if sm else "")
+        sub = (f"🏆{C.mini_bar(sm.get('playoff', 0))}<b>{C.pct(sm.get('playoff'))}</b>" if sm else "")
         items.append({"title": b.team_name(t) + (" ⭐" if t == b.me else ""), "avatar_html": _team_av(b, t),
                       "pills": pills, "sub": sub, "right": C.pct(power[t]), "right_sub": f"戰力 #{i + 1}",
                       "right_tone": C.prob_tone(power[t])})
     C.player_rows(items)
-    C.note(f"戰力＝用現在的陣容跟聯盟每一隊對打的平均勝率。運氣＝實際勝率減掉「每週跟全聯盟比」的勝率，正的代表抽到好對手。"
+    C.note(f"右邊的戰力＝用現在的陣容跟聯盟每一隊對打的平均勝率。🏆＝進季後賽的機率。運氣＝實際勝率減掉「每週跟全聯盟比」的勝率，正的代表抽到好對手。"
            f"季後賽機率用真實賽程模擬剩下的例行賽 {SEARCH.season_sims} 次（前 {sim.get('n_playoff', '?')} 名晉級）。")
     C.section("對每一隊", "選一隊，看它跟其他每一隊打的勝率")
     teams = list(b.teams)
@@ -144,15 +150,21 @@ def tab_strengths(an):
         matches = L.trade_matches(b, blk)
         if not matches:
             C.empty("目前沒有互補明顯的隊伍")
+        items = []
         for x in matches:
-            lines = [f"你可以給：{C.esc('、'.join(x['give']))}　你想要：{C.esc('、'.join(x['want']))}"]
+            pills = [("給 " + a, "info") for a in x["give"]] + [("要 " + a, "good") for a in x["want"]]
+            sub = ""
             if x["deal"]:
                 _, mk, tk = x["deal"]
-                lines.append(f"試試看：用 <b>{C.esc(C.player_label(b.players.get(mk)))}</b> 換 "
-                             f"<b>{C.esc(C.player_label(b.players.get(tk)))}</b>")
+                mp_, tp_ = b.players.get(mk), b.players.get(tk)
+                if mp_ and tp_:
+                    sub = (f'<div class="bz-ben" style="color:#B4BAC5">{C.face(mp_, "−", "bad", small=True)}'
+                           f'<span>{C.esc(mp_.name.split()[-1])}</span>⇄{C.face(tp_, "+", "good", small=True)}'
+                           f'<span>{C.esc(tp_.name.split()[-1])}</span></div>')
             team = b.teams.get(x["team"])
-            C.card(b.team_name(x["team"]), lines,
-                   icon_html=C.avatar(b.team_name(x["team"]), x["team"], team.logo if team else "", large=True))
+            items.append({"title": b.team_name(x["team"]), "pills": pills, "sub": sub,
+                          "avatar_html": C.avatar(b.team_name(x["team"]), x["team"], team.logo if team else "")})
+        C.player_rows(items)
 
 
 def tab_playoffs(an):
@@ -179,20 +191,3 @@ def tab_playoffs(an):
     best = sorted(pg["nba"].items(), key=lambda x: -sum(x[1]))[:10]
     C.section("季後賽場次最多的 NBA 球隊")
     C.md("".join(C.pill(f"{t} {sum(g)} 場", "accent") for t, g in best))
-
-
-def render(an):
-    if not an.ready:
-        st.error("NBA 賽程讀取失敗，整季預估暫時無法使用。")
-        return
-    with st.spinner("讀取整季的每週對戰…"):
-        an.scoreboards()
-    t1, t2, t3, t4 = st.tabs(["每週對手", "戰力排名", "各隊優劣勢", "季後賽"])
-    with t1:
-        tab_weeks(an)
-    with t2:
-        tab_power(an)
-    with t3:
-        tab_strengths(an)
-    with t4:
-        tab_playoffs(an)

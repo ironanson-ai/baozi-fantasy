@@ -1,11 +1,17 @@
 """雷達：被丟球員、賣高買低。"""
 from __future__ import annotations
 
+import re
+
 import streamlit as st
 
 from fantasy.analysis import ai
 from fantasy.ui import components as C
 from fantasy.ui.runtime import ai_key
+
+
+INJ_ZH = {"out": "缺陣", "day-to-day": "每日觀察", "questionable": "出賽成疑", "doubtful": "可能缺陣",
+          "probable": "可能出賽", "available": "可以上場", "suspended": "禁賽"}
 
 
 def tab_drops(an):
@@ -20,9 +26,9 @@ def tab_drops(an):
         return
     weakest = b.players.get(res["weakest"]) if res.get("weakest") else None
     hot = [r for r in rows if r["hot"]]
-    C.tiles([("被丟", f"{len(rows)} 人", f"最近 {days} 天"),
-             ("值得搶", f"{len(hot)} 人", "比你最弱的人好", "good" if hot else ""),
-             ("你最弱", weakest.name.split()[-1] if weakest else "–", "名單上整季價值最低")])
+    C.tiles([("被丟", f"{len(rows)}", f"最近 {days} 天"),
+             ("🔥 值得搶", f"{len(hot)}", "比你最弱的好", "good" if hot else ""),
+             ("你最弱", weakest.name.split()[-1] if weakest else "–", "")])
     items = []
     for r in rows:
         p = r["player"]
@@ -34,39 +40,37 @@ def tab_drops(an):
         else:
             pills.append((f"已被 {b.team_name(r['picked_by'])} 撿走", "bad"))
         if r["hot"]:
-            pills.append(("🔥 比你最弱的人好", "good"))
+            pills.insert(0, ("🔥", "good"))
         if p and p.status:
             pills.append((C.status_zh(p.status), "bad"))
-        sub = f"{C.esc(b.team_name(r['by']))} 在 {C.ago(r['ts'], b.now)}丟掉"
-        if r.get("recent_rank"):
-            sub += f"　近況約第 {r['recent_rank']} 名"
-        if p and p.percent_owned is not None:
-            sub += f"　持有率 {p.percent_owned:.0f}%"
+        tm = b.teams.get(r["by"])
+        sub = (f'<span class="bz-face sm">{C.avatar(b.team_name(r["by"]), r["by"], tm.logo if tm else "")}</span> '
+               f'<span class="bz-fresh">⏱ {C.ago(r["ts"], b.now)}</span>')
         items.append({"p": p, "title": None if p else r["name"], "pills": pills, "sub": sub,
                       "right": f"#{r['rank']}" if r["rank"] else "–", "right_sub": "整季排名",
                       "right_tone": "good" if r["hot"] else ""})
     C.player_rows(items)
-    C.note("排名是在全聯盟已簽球員中的整季價值名次。想要手機推播：照說明文件設定 GitHub 自動檢查。")
+    C.note("🔥 代表比你名單上最弱的人好。左下小圖是丟掉他的隊伍。右邊是整季價值在全聯盟已簽球員中的名次。")
 
 
 def _luck_items(lst, b, show_owner):
     items = []
     for r in lst:
-        parts = [f"FG% <b>{r['fg_r']:.3f}</b>（平常 {r['fg_b']:.3f}）".replace("0.", ".")]
+        sub = C.cmp_bar("FG%", r["fg_r"], r["fg_b"], 0.35, 0.65)
         if r.get("ft_r") is not None and r.get("ft_b") is not None and abs(r["ft_r"] - r["ft_b"]) >= 0.025:
-            parts.append(f"FT% <b>{r['ft_r']:.3f}</b>（平常 {r['ft_b']:.3f}）".replace("0.", "."))
-        parts.append(f"出手 {r['vol'] * 100:+.0f}%")
-        sub = "　".join(parts) + f"<br>💪 角色 {r['role']:+.1f}"
+            sub += C.cmp_bar("FT%", r["ft_r"], r["ft_b"], 0.55, 0.95)
+        pills = [(f"出手 {r['vol'] * 100:+.0f}%", "good" if r["vol"] > 0.05 else ("bad" if r["vol"] < -0.05 else "")),
+                 (f"💪 {r['role']:+.1f}", "good" if r["role"] > 0 else ("bad" if r["role"] < 0 else ""))]
         if show_owner:
-            sub = f"{C.esc(b.team_name(r['owner']) if r['owner'] else '自由球員')}　" + sub
-        items.append({"p": r["player"], "sub": sub, "right": C.signed(r["luck"]), "right_sub": "🎲 手感",
+            pills.insert(0, (b.team_name(r["owner"]) if r["owner"] else "自由球員", "info"))
+        items.append({"p": r["player"], "pills": pills, "sub": sub, "right": C.signed(r["luck"]), "right_sub": "🎲 手感",
                       "right_tone": "good" if r["luck"] > 0 else "bad"})
     return items
 
 
 def tab_luck(an):
     b = an.b
-    C.note("比較近 30 天和平常（本季＋上一季）的命中率。🎲 手感：命中率帶來的價值，大多會回到平常水準；"
+    C.note("色條是近 30 天的命中率，白線是平常（本季＋上一季）。🎲 手感：命中率帶來的價值，大多會回到平常水準；"
            "💪 角色：出手、籃板、助攻等真實的增減，比較能持續。")
     with st.spinner("分析每位球員的手感…"):
         res = an.shooting(with_baseline=True)
@@ -94,7 +98,6 @@ def tab_luck(an):
 def tab_hot(an):
     b = an.b
     rows = an.hot_pickups()
-    C.note("Yahoo 持有率最近上升最多的自由球員：通常是有人受傷、角色變重要，大家正在搶。")
     if not rows:
         C.empty("最近沒有持有率明顯上升的自由球員")
         return
@@ -105,12 +108,8 @@ def tab_hot(an):
         pills = [("waiver", "warn")] if own and own.type == "waivers" else [("現在就能簽", "good")]
         if p and p.status:
             pills.append((C.status_zh(p.status), "bad"))
-        sub = f"持有率 {r['owned']:.0f}%" if r.get("owned") is not None else ""
-        if r.get("value") is not None:
-            sub += f"　整季價值 {r['value']:+.1f}"
-        if r.get("recent") is not None:
-            sub += f"　近況 {r['recent']:+.1f}"
-        items.append({"p": p, "pills": pills, "sub": sub, "right": f"+{r['delta']:.0f}%", "right_sub": "持有率變化",
+        sub = C.own_bar(r["owned"], r["delta"]) if r.get("owned") is not None else ""
+        items.append({"p": p, "pills": pills, "sub": sub, "right": f"+{r['delta']:.0f}%", "right_sub": "持有率",
                       "right_tone": "good"})
     C.player_rows(items)
 
@@ -119,7 +118,7 @@ def tab_news(an):
     b = an.b
     with st.spinner("讀取 NBA 新聞…"):
         items = an.news()
-    C.note("ESPN 最新消息，只列跟你聯盟球員有關的；同隊同位置的自由球員會標出來，傷病和交易常常是撿人的機會。")
+    C.note("ESPN 最新消息，只列跟你聯盟球員有關的。「受惠」是同隊同位置、可能多打的自由球員，傷病和交易常常是撿人的機會。")
     if not items:
         C.empty("目前沒有跟聯盟球員有關的新聞")
         return
@@ -133,26 +132,30 @@ def tab_news(an):
             st.session_state["news_zh"] = zh
         except ai.AIError as e:
             st.error(f"AI 翻譯失敗：{e}")
+    icons = {"trade": "🔁", "out": "🚑", "return": "✅", "susp": "⛔", "role": "⬆"}
+    tones = {"trade": "info", "out": "bad", "return": "good", "susp": "bad", "role": "good"}
     rows = []
     for x in items:
         p = b.players.get(x["keys"][0]) if x["keys"] else None
         head = zh.get(x["headline"]) or x["headline"]
         when = C.ago(x["published"], b.now) if x.get("published") else ""
-        sub = (f'<span class="bz-fresh">{when}</span>　' if when else "") + C.esc(head)
-        if x["impacts"]:
-            sub += "<br>" + "<br>".join("👉 " + C.esc(t) for t in x["impacts"][:2])
-        rows.append({"p": p, "pills": [(x["kind_zh"], x["tone"])] + ([("與你有關", "accent")] if x["relevance"] >= 2 else []),
-                     "sub": sub})
+        m = None if zh.get(x["headline"]) else re.search(r"\(([^)]+)\)\s*([A-Za-z\- ]+)$", head)
+        if m and x["kind"] in ("out", "return", "susp"):
+            icon, what = C.injury_zh(m.group(1))
+            st_zh = INJ_ZH.get(m.group(2).strip().lower(), m.group(2).strip())
+            sub = f'<div class="bz-inj">{icon} {C.esc(what)}・<b>{C.esc(st_zh)}</b></div>'
+        else:
+            sub = f'<div class="bz-clamp">{C.esc(head)}</div>'
+        if x.get("benefit"):
+            sub += ('<div class="bz-ben">受惠 ' + "".join(
+                C.face(b.players.get(k), "↑", "good", small=True) + f'<span>{C.esc(b.players[k].name.split()[-1])}</span>'
+                for k in x["benefit"][:2] if k in b.players) + "</div>")
+        pills = [(x["kind_zh"], x["tone"])]
+        if x.get("mine"):
+            pills.append(("你的球員", "accent"))
+        elif x["relevance"] >= 2:
+            pills.append(("對手", "accent"))
+        rows.append({"p": p, "avatar_html": C.face(p, icons.get(x["kind"], "!"), tones.get(x["kind"], "info"), large=False) if p else None,
+                     "pills": pills, "sub": sub, "right": when.replace(" 小時前", "h").replace(" 分鐘前", "m").replace(" 天前", "d"),
+                     "right_sub": "前"})
     C.player_rows(rows)
-
-
-def render(an):
-    t1, t2, t3, t4 = st.tabs(["被丟球員", "熱門搶人", "賣高買低", "新聞"])
-    with t1:
-        tab_drops(an)
-    with t2:
-        tab_hot(an)
-    with t3:
-        tab_luck(an)
-    with t4:
-        tab_news(an)

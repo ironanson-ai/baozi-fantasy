@@ -57,17 +57,20 @@ def analyze(b, articles: list[dict], limit: int = 30) -> list[dict]:
         if not keys:
             continue
         code, zh = classify(text)
-        impacts, rel = [], 0
+        impacts, rel, benefit, mine_hit = [], 0, [], []
         for k in keys:
             p = b.players[k]
             owner = b.owner_of(k)
             who = "你的球員" if k in mine else ("對手的球員" if owner == opp else (b.team_name(owner) if owner else "自由球員"))
             rel = max(rel, 3 if k in mine else (2 if owner == opp else (1 if k in fa else 0)))
+            if k in mine:
+                mine_hit.append(k)
             if code in ("out", "trade", "susp"):
                 mates = [k2 for k2, p2 in b.players.items() if p2.team == p.team and k2 != k and k2 in fa
                          and _groups(p2) & _groups(p) and b.long_values.get(k2, -9) > -4]
                 mates.sort(key=lambda k2: -b.long_values.get(k2, -9))
                 if mates:
+                    benefit.extend(m for m in mates[:2] if m not in benefit)
                     names = "、".join(b.players[m].name for m in mates[:2])
                     impacts.append(f"{p.name}（{who}）出狀況，同隊同位置的自由球員 {names} 上場時間可能變多")
                     if mates[0] in fa:
@@ -85,6 +88,7 @@ def analyze(b, articles: list[dict], limit: int = 30) -> list[dict]:
                 impacts.append(f"{p.name}（{who}）角色變化")
         out.append({"headline": a.get("headline", ""), "description": a.get("description", ""),
                     "published": a.get("published"), "link": a.get("link", ""), "kind": code, "kind_zh": zh,
-                    "tone": TONE.get(code, ""), "keys": keys, "impacts": impacts, "relevance": rel})
+                    "tone": TONE.get(code, ""), "keys": keys, "impacts": impacts, "relevance": rel,
+                    "benefit": benefit, "mine": mine_hit})
     out.sort(key=lambda x: (-(x["relevance"] >= 1), -(x["published"].timestamp() if x["published"] else 0)))
     return out[:limit]
