@@ -5,7 +5,7 @@ from urllib.parse import quote
 
 import streamlit as st
 
-from fantasy.ui import components as C
+from fantasy.ui import cards, components as C
 from fantasy.ui.views import data, season
 
 
@@ -31,6 +31,7 @@ def tab_report(an):
     if len(url) > 7500:
         url = "https://line.me/R/share?text=" + quote("\n".join(text.split("\n")[:24]) + "\n…完整版請看 App")
     st.link_button("分享到 LINE", url, icon=":material/share:", use_container_width=True, type="primary")
+    C.share_card("把週報做成圖卡", "report", lambda: cards.report_card(an.b, rep), f"week{w}-report.png")
     with st.expander("複製文字"):
         st.code(text, language=None, wrap_lines=True)
 
@@ -143,10 +144,17 @@ def tab_scout(an, go=None):
         return
     teams = [t for t in b.teams if t != b.me] + [b.me]
     opp = b.my_matchup.opponent(b.me) if b.my_matchup else teams[0]
+    try:
+        nxt = (an.next_week() or {}).get("opp")
+    except Exception:  # noqa: BLE001
+        nxt = None
     if st.session_state.get("scout_team") not in teams:
         st.session_state["scout_team"] = opp
-    t = st.selectbox("看哪一隊", teams, key="scout_team",
-                     format_func=lambda k: b.team_name(k) + ("（這週對手）" if k == opp else ("（我）" if k == b.me else "")))
+
+    def lab(k):
+        tag = "（這週對手）" if k == opp else ("（下週對手）" if k == nxt else ("（我）" if k == b.me else ""))
+        return b.team_name(k) + tag
+    t = st.selectbox("看哪一隊", teams, key="scout_team", format_func=lab)
     with st.spinner("整理球探報告…"):
         an.scoreboards()
         r = an.scout(t)
@@ -173,6 +181,31 @@ def tab_scout(an, go=None):
          + (f'<span class="bz-pill {mg["tone"]}">{C.esc(mg["style"])}</span>' if mg else "")
          + f'</div></div><div class="meta" style="display:flex;gap:.4rem;margin-top:.6rem;flex-wrap:wrap">{"".join(chips)}</div>'
          + (f'<div style="margin-top:.5rem">{"".join(form)}</div>' if form else "") + "</div>")
+    if t == nxt and go:
+        st.button("這隊是你下週的對手，看下週預告 ›", key="scout_to_pv", use_container_width=True, type="primary",
+                  on_click=go, args=("對戰 › 下週預告",))
+
+    ins = S.insights(b, r)
+    if ins:
+        C.section("球探總評", "根據下面的數據自動整理的重點；按最下面「分享」可以把這段傳到 LINE。")
+        C.md('<div class="bz-ins">' + "".join(
+            f'<div class="it"><div class="ic {x["tone"]}">{x["icon"]}</div><div style="min-width:0">'
+            f'<div class="tt">{C.esc(x["title"])}</div><div class="tx">{C.esc(x["text"])}</div></div></div>' for x in ins) + "</div>")
+
+    vm = r.get("vs_me")
+    if vm:
+        C.section("如果跟你對上", "用兩隊現在的陣容打一般週（每人約 3.5 場）。條是你的勝率；下面是你穩拿、他穩拿、還有決定勝負的類別。")
+        chips = ([f'<span class="bz-pill good">{C.esc(c.abbr)}</span>' for c in vm["edge"]]
+                 + [f'<span class="bz-pill bad">{C.esc(c.abbr)}</span>' for c in vm["behind"]]
+                 + [f'<span class="bz-pill warn">{C.esc(c.abbr)}</span>' for c in vm["swing"]])
+        h2h = ""
+        if vm["h2h"]:
+            h2h = '<div class="bz-fresh" style="margin-top:.45rem">本季交手　' + "　".join(
+                f'W{x["week"]} <b style="color:{C.WIN if x["score"][0] > x["score"][1] else (C.LOSS if x["score"][0] < x["score"][1] else C.TIE)}">'
+                f'{x["score"][0]}-{x["score"][1]}</b>' for x in vm["h2h"]) + "</div>"
+        C.md(f'<div class="bz-card">{C.wp_bar(vm["p_win"])}<div class="bz-legend" style="margin-top:.2rem"><span>你</span>'
+             f'<span>預估 {vm["exp"][0]:.1f} : {vm["exp"][1]:.1f}</span><span>{C.esc(b.team_name(t))}</span></div>'
+             f'<div style="margin-top:.55rem"><span class="bz-fresh">你穩拿・他穩拿・勝負關鍵　</span>{"".join(chips)}</div>{h2h}</div>')
 
     def faces(players, show_val=None):
         out = []
@@ -186,7 +219,8 @@ def tab_scout(an, go=None):
                 if x.get("recent") is not None and show_val.kind == "pct":
                     v += f'→<b style="color:{C.prob_color(0.5 + (x["recent"] - x["season"]) * 8)}">{C.esc(_fmt(show_val, x["recent"]))}</b>'
                 v += "</span>"
-            out.append(f'{C.face(p, small=True)}<span>{C.esc(p.name.split()[-1])}</span>{v}')
+            out.append(f'<span style="display:inline-flex;align-items:center;gap:.3rem;white-space:nowrap">'
+                       f'{C.face(p, small=True)}<span>{C.esc(p.name.split()[-1])}</span>{v}</span>')
         return f'<div class="bz-ben" style="color:#B4BAC5">{"".join(out)}</div>' if out else ""
 
     if r["strong"]:
@@ -229,6 +263,56 @@ def tab_scout(an, go=None):
                      ("健康回來", f"#{r['healthy_rank']}", C.pct(r["healthy_power"]), "good" if up > 0 else ""),
                      ("差距", f"{up:+d}", "名", "good" if up > 0 else "")])
 
+    tdn = r.get("trend") or {}
+    if tdn.get("up") or tdn.get("down"):
+        C.section("類別趨勢", f"最近三週的平均名次跟整季（{tdn['weeks']} 週）比，差兩名以上的類別。")
+        C.player_rows([{"title": c.zh, "badge": c.abbr, "badge_color": C.WIN, "p": None,
+                        "sub": f'<span class="bz-fresh">整季平均第 {rk + d:.1f} 名 → 最近三週第 {rk:.1f} 名</span>', "right": f"▲{d:.1f}",
+                        "right_sub": "名", "right_tone": "good"} for c, d, rk in tdn.get("up", [])]
+                      + [{"title": c.zh, "badge": c.abbr, "badge_color": C.LOSS, "p": None,
+                          "sub": f'<span class="bz-fresh">整季平均第 {rk - d:.1f} 名 → 最近三週第 {rk:.1f} 名</span>', "right": f"▼{d:.1f}",
+                          "right_sub": "名", "right_tone": "bad"} for c, d, rk in tdn.get("down", [])])
+
+    if r.get("roster"):
+        C.section("陣容總覽", "依整季價值排序。右邊是在全聯盟已簽球員的排名；標籤是他最強的兩項（每場）。")
+        role_tone = {"主力": "accent", "輪替": "info", "板凳": "", "傷兵": "bad"}
+
+        def roster_item(x):
+            p = b.players.get(x["key"])
+            pills = [(x["role"], role_tone[x["role"]])] + [(f"{c.abbr} {_fmt(c, v)}", "good") for c, v in x["top"]]
+            fm = x.get("form")
+            if fm is not None and abs(fm) >= 0.8:
+                pills.append(("近況 ↑" if fm > 0 else "近況 ↓", "good" if fm > 0 else "bad"))
+            return {"p": p, "pills": pills, "right": f"#{x['vrank']}" if x["vrank"] else "–", "right_sub": "全聯盟"}
+        C.player_rows([roster_item(x) for x in r["roster"][:6]])
+        if len(r["roster"]) > 6:
+            with st.expander(f"其他 {len(r['roster']) - 6} 人", icon=":material/groups:"):
+                C.player_rows([roster_item(x) for x in r["roster"][6:]])
+
+    sc = r.get("sched")
+    if sc:
+        C.section("賽程", "名單上健康球員的 NBA 比賽場次總和（不扣先發位置），跟聯盟平均比。")
+        t2 = [("本週剩下", f"{sc['now']}", f"平均 {sc['now_avg']:.0f}", "good" if sc["now"] > sc["now_avg"] + 1 else
+               ("bad" if sc["now"] < sc["now_avg"] - 1 else ""))]
+        if sc.get("next") is not None:
+            t2.append((f"第 {sc['next_week']} 週", f"{sc['next']}", f"平均 {sc['next_avg']:.0f}",
+                       "good" if sc["next"] > sc["next_avg"] + 1.5 else ("bad" if sc["next"] < sc["next_avg"] - 1.5 else "")))
+            t2.append(("下週場次", f"#{sc['next_rank']}", f"共 {n} 隊（多→少）",
+                       "good" if sc["next_rank"] <= 3 else ("bad" if sc["next_rank"] > n - 3 else "")))
+        C.tiles(t2)
+
+    if r.get("moves"):
+        C.section("最近動態", "最近 14 天的簽人、丟人和交易。")
+        lab = {"add": ("簽入", "add"), "drop": ("丟掉", "drop"), "trade_in": ("換來", "trade"), "trade_out": ("換走", "trade")}
+        rows = []
+        for m in r["moves"][:8]:
+            p = b.players.get(m["key"])
+            a, cls = lab[m["action"]]
+            av = C.avatar(p.name, p.team, p.image) if p else C.avatar(m["name"], m["name"])
+            rows.append(f'<div class="bz-mv">{av}<span class="a {cls}">{a}</span><span class="n">{C.esc(m["name"])}</span>'
+                        f'<span class="t">{C.esc(C.ago(m["ts"], b.now))}</span></div>')
+        C.md(f'<div class="bz-list" style="padding:.2rem .8rem">{"".join(rows)}</div>')
+
     tr = r["trade"]
     if tr:
         C.section("對你的交易價值", f"你的弱項：{'、'.join(c.abbr for c in tr['my_weak'])}；他的弱項："
@@ -262,6 +346,7 @@ def tab_scout(an, go=None):
 
     txt = S.text(b, r)
     C.section("分享")
+    C.share_card("做成圖卡", "scout", lambda: cards.scout_card(b, r, ins), f"scout-{t.split('.')[-1]}.png")
     c1, c2 = st.columns(2)
     c1.link_button("傳到 LINE", icon=":material/share:", url="https://line.me/R/share?text=" + quote(txt), use_container_width=True)
     key = ai_key()

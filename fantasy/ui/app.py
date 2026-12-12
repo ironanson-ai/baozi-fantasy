@@ -291,7 +291,7 @@ def main():
         if view == "本週":
             week.render(an, add_today, go)
         elif view == "對戰":
-            versus.render(an)
+            versus.render(an, go)
         elif view == "球員":
             players.render(an, add_today)
         elif view == "聯盟":

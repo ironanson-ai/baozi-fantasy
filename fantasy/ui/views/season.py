@@ -5,7 +5,7 @@ import streamlit as st
 
 from fantasy.analysis import league as L
 from fantasy.config import SEARCH
-from fantasy.ui import components as C
+from fantasy.ui import cards, components as C
 
 
 def _rank_bg(rank: int, n: int) -> str:
@@ -94,6 +94,7 @@ def tab_power(an):
                       "pills": pills, "sub": sub, "right": C.pct(power[t]), "right_sub": f"戰力 #{i + 1}",
                       "right_tone": C.prob_tone(power[t])})
     C.player_rows(items)
+    C.share_card("把戰力排名做成圖卡", "power", lambda: cards.power_card(b, an), f"week{b.league.current_week}-power.png")
     C.note(f"右邊的戰力＝用現在的陣容跟聯盟每一隊對打的平均勝率。🏆＝進季後賽的機率。運氣＝實際勝率減掉「每週跟全聯盟比」的勝率，正的代表抽到好對手。"
            f"季後賽機率用真實賽程模擬剩下的例行賽 {SEARCH.season_sims} 次（前 {sim.get('n_playoff', '?')} 名晉級）。")
     C.section("對每一隊", "選一隊，看它跟其他每一隊打的勝率")

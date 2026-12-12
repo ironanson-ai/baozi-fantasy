@@ -7,7 +7,7 @@ import streamlit as st
 
 from fantasy.analysis import ai
 from fantasy.analysis import draft as D
-from fantasy.ui import components as C
+from fantasy.ui import cards, components as C
 from fantasy.ui.runtime import ai_key, ai_model, secret
 from fantasy.ui.views import check, league, season
 
@@ -133,7 +133,38 @@ def tab_coach(an):
         st.rerun()
 
 
+def tab_cards(an):
+    """所有分享圖卡集中在這裡。"""
+    b, lg = an.b, an.league
+    C.section("分享圖卡", "做成一張圖，手機長按就能存起來或直接分享到 LINE 群組。各畫面上也有一樣的按鈕。")
+    if not an.ready:
+        C.empty("NBA 賽程讀取失敗，暫時無法產生圖卡")
+        return
+    opp = b.my_matchup.opponent(b.me) if b.my_matchup else None
+    items = [("本週戰況", "目前比分、各類別、你的勝率", "hub_matchup", lambda: cards.matchup_card(b, an),
+              f"week{lg.current_week}-matchup.png"),
+             ("戰力排名", "全聯盟戰力、戰績、季後賽機率", "hub_power",
+              lambda: (an.season_sim(), cards.power_card(b, an))[1], f"week{lg.current_week}-power.png")]
+    last = lg.current_week - 1
+    if last >= lg.start_week and last in lg.weeks:
+        items.append(("上週戰報", f"第 {last} 週的戰果、獎項、類別王", "hub_report",
+                      lambda: cards.report_card(b, an.report(last)), f"week{last}-report.png"))
+    items.append(("下週預告", "下週對手、勝率、每天場次、該補誰", "hub_preview",
+                  lambda: cards.preview_card(b, an.preview(), an.standings()), f"week{lg.current_week + 1}-preview.png"))
+    if opp:
+        from fantasy.analysis import scout as S
+        items.append(("對手球探", f"{b.team_name(opp)} 的球探報告", "hub_scout",
+                      lambda: (lambda r: cards.scout_card(b, r, S.insights(b, r)))(an.scout(opp)), "scout-opponent.png"))
+    icons = {"hub_matchup": "scoreboard", "hub_power": "leaderboard", "hub_report": "newspaper",
+             "hub_preview": "event_upcoming", "hub_scout": "person_search"}
+    for title, sub, key, build, fname in items:
+        C.share_row(title, sub, icons.get(key, "image"), key, build, fname)
+    C.note("交易提案的圖卡在「對戰 → 交易評估」，選好要換的人之後最下面就有。")
+
+
 def tab_widget(an):
+    tab_cards(an)
+    C.section("iPhone 小工具與 Siri")
     C.note("設定好「被丟球員推播」後（說明文件），GitHub 每 30 分鐘也會把本週比分送到一個狀態頻道，"
            "iPhone 桌面小工具和 Siri 都從那裡讀。")
     topic = st.text_input("你的 ntfy 主題名稱", value=secret("NTFY_TOPIC"), placeholder="例如 baozi-radar-7f3k9",

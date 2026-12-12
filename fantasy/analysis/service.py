@@ -306,12 +306,31 @@ class Analysis:
                             "faces": [{"p": r["player"], "mark": "🔥", "tone": "warn"}],
                             "badge": "趁高賣", "badge_sub": "",
                             "title": f"{r['player'].name} 手感正熱", "detail": "命中率高於平常、出手沒變多，適合趁高交易"})
+            s_, e_ = self.week_window()
+            if e_ and (e_ - b.today).days <= 2:
+                try:
+                    pv = self.preview()
+                except Exception as ex:  # noqa: BLE001
+                    self.errors["preview"] = str(ex)
+                    pv = None
+                if pv:
+                    pm = pv["mp"]
+                    out.append({"icon": "🔮", "tone": "info", "dest": "對戰 › 下週預告",
+                                "teams": [(b.team_name(b.me), b.me), (b.team_name(pv["opp"]), pv["opp"])],
+                                "short": f"下週對 {b.team_name(pv['opp'])[:6]}",
+                                "badge": f"{pm.p_win * 100:.0f}%", "badge_sub": "勝率",
+                                "title": f"下週對上 {b.team_name(pv['opp'])}",
+                                "detail": f"場次 {pv['games_me']} vs {pv['games_opp']}"
+                                + (f"，拉鋸 {'、'.join(c.abbr for c in pv['swing'][:3])}" if pv["swing"] else "")})
             mp = self.my_proj()
             if mp:
                 tight = [r["cat"].abbr for r in mp.rows if TH.win_tight_low <= r["pw"] <= TH.win_tight_high]
                 if tight:
                     out.append({"icon": "⚡", "tone": "info", "dest": "",
                                 "title": f"拉鋸類別：{'、'.join(tight)}", "detail": "勝負還沒定，最值得補強"})
+            pv_i = next((i for i, a in enumerate(out) if a.get("dest") == "對戰 › 下週預告"), None)
+            if pv_i is not None and pv_i > 2:
+                out.insert(2, out.pop(pv_i))
             return out
         return self._get(("actions", add_today), calc, [])
 
@@ -386,6 +405,10 @@ class Analysis:
 
     def trade_message(self, partner: str, give: tuple, get: tuple) -> str:
         return trade.message(self.b, partner, list(give), list(get), self.strengths())
+
+    def preview(self):
+        from fantasy.analysis import preview as P
+        return self._get("preview", lambda: P.preview(self))
 
     def scout(self, team: str):
         from fantasy.analysis import scout as S

@@ -5,7 +5,7 @@ import streamlit as st
 
 from fantasy.analysis.league import matchup_score
 from fantasy.data.nba import TW
-from fantasy.ui import components as C
+from fantasy.ui import cards, components as C
 
 
 def _hero(an, mp):
@@ -197,6 +197,8 @@ def render(an, add_today: bool, go=None):
             with st.expander(f"還有 {len(acts) - 3} 件事"):
                 C.actions(acts[3:], go=go, key="home_more")
     _categories(an, mp)
+    C.share_card("把這週戰況做成圖卡", "matchup", lambda: cards.matchup_card(b, an),
+                 f"week{b.league.current_week}-matchup.png")
     _tonight(an, mp)
     C.trend_chart(an.trend())
     _league(an)

@@ -32,6 +32,7 @@ def build_report(b, week: int, matchups: list, transactions: list, period_totals
 
     # 戰果
     results, margins = [], []
+    res_data, award_data, king_data = [], [], []
     for m in matchups:
         a, o = m.team_keys
         wa, la, ta = matchup_score(cats, m, a)
@@ -48,6 +49,7 @@ def build_report(b, week: int, matchups: list, transactions: list, period_totals
             note = _pick(rng, NORMAL)
         t_str = f"-{ta}" if ta else ""
         results.append(f"• {name(a)} {wa}:{la}{t_str} {name(o)}　{note}")
+        res_data.append({"a": a, "o": o, "wa": wa, "la": la, "ta": ta, "note": note})
         margins.append((diff, a, o, wa, la, ta))
     sections.append(("📋 本週戰果", results))
 
@@ -58,24 +60,34 @@ def build_report(b, week: int, matchups: list, transactions: list, period_totals
         best = max(ap, key=lambda t: (ap[t]["pct"], ap[t]["cw"]))
         x = ap[best]
         awards.append(f"🏆 本週霸主：{name(best)}，跟全聯盟每隊比都是 {x['mw']}-{x['ml']}-{x['mt']}")
+        award_data.append({"tag": "本週霸主", "tone": "accent", "team": best,
+                           "text": f"跟全聯盟每隊比都是 {x['mw']}-{x['ml']}-{x['mt']}"})
         winners = {mm[1] for mm in margins if mm[0] > 0}
         losers = {mm[2] for mm in margins if mm[0] > 0}
         lucky = [t for t in winners if ap[t]["pct"] < 0.5]
         if lucky:
             t = min(lucky, key=lambda t: ap[t]["pct"])
             awards.append(f"🍀 最幸運：{name(t)}，實力只贏得了 {ap[t]['mw']} 隊，剛好抽到對的對手")
+            award_data.append({"tag": "最幸運", "tone": "good", "team": t,
+                               "text": f"實力只贏得了 {ap[t]['mw']} 隊，剛好抽到對的對手"})
         unlucky = [t for t in losers if ap[t]["pct"] > 0.5]
         if unlucky:
             t = max(unlucky, key=lambda t: ap[t]["pct"])
             awards.append(f"😭 最衰：{name(t)}，能贏 {ap[t]['mw']} 隊卻偏偏輸給本週對手")
+            award_data.append({"tag": "最衰", "tone": "bad", "team": t,
+                               "text": f"能贏 {ap[t]['mw']} 隊卻偏偏輸給本週對手"})
     if margins:
         big = max(margins, key=lambda x: x[0])
         if big[0] >= 3:
             awards.append(f"💥 最大差距：{name(big[1])} {big[3]}:{big[4]} 痛宰 {name(big[2])}")
+            award_data.append({"tag": "最大差距", "tone": "info", "team": big[1],
+                               "text": f"{big[3]}:{big[4]} 痛宰 {name(big[2])}"})
         close = [mm for mm in margins if mm[0] == 1]
         if close:
             c = close[0]
             awards.append(f"🎯 最驚險：{name(c[1])} {c[3]}:{c[4]} 險勝 {name(c[2])}")
+            award_data.append({"tag": "最驚險", "tone": "warn", "team": c[1],
+                               "text": f"{c[3]}:{c[4]} 險勝 {name(c[2])}"})
     # 類別王
     tot = {}
     for m in matchups:
@@ -88,6 +100,7 @@ def build_report(b, week: int, matchups: list, transactions: list, period_totals
             continue
         t, v = (max if c.higher_better else min)(vals, key=lambda x: x[1])
         kings.append(f"{c.abbr} {name(t)}（{fmt_cat(c, v)}）")
+        king_data.append({"cat": c.abbr, "team": t, "val": fmt_cat(c, v)})
     sections.append(("🏅 本週獎項", awards))
     if kings:
         sections.append(("📊 類別王", ["、".join(kings[i:i + 3]) for i in range(0, len(kings), 3)]))
@@ -159,4 +172,5 @@ def build_report(b, week: int, matchups: list, transactions: list, period_totals
         lines += ls
         lines.append("")
     lines.append("— 包子 Fantasy 分析自動產生")
-    return {"title": title, "sections": sections, "text": "\n".join(lines).strip()}
+    return {"title": title, "sections": sections, "text": "\n".join(lines).strip(), "week": week, "start": s, "end": e,
+            "results": res_data, "awards": award_data, "kings": king_data}

@@ -11,6 +11,7 @@ EXPECT = {
     ("本週", ""): "今天要做的事",
     ("對戰", "兩隊對戰"): "類別戰況",
     ("對戰", "交易評估"): "交易提案訊息",
+    ("對戰", "下週預告"): "每天能上場幾人",
     ("球員", "簽誰"): "串流規劃",
     ("球員", "搶人"): "持有率暴漲",
     ("球員", "傷兵"): "我的隊伍",
@@ -108,3 +109,49 @@ def test_data_view_projection_basis():
     seg.set_value("現在陣容").run()
     assert not at.exception, [e.value for e in at.exception]
     assert "誰剋誰" in _text(at) and "各隊比較" in _text(at)
+
+
+@pytest.mark.parametrize("view,sub,key", [("本週", "", "card_matchup"), ("聯盟", "排名", "card_power"),
+                                          ("聯盟", "週報", "card_report"), ("對戰", "下週預告", "card_preview"),
+                                          ("聯盟", "球探", "card_scout"), ("對戰", "交易評估", "card_trade"),
+                                          ("更多", "小工具", "card_hub_power"), ("更多", "小工具", "card_hub_report"),
+                                          ("更多", "小工具", "card_hub_preview"), ("更多", "小工具", "card_hub_scout")])
+def test_share_card_buttons(view, sub, key):
+    """按「做成圖卡」不會出錯，也不會跳錯誤訊息。"""
+    at = _run(view, sub)
+    at.button(key=key).click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error, [e.value for e in at.error]
+
+
+def test_preview_action_on_home_jumps():
+    """週末首頁會出現下週對手的卡片，點了跳到「對戰 › 下週預告」。"""
+    at = _run("本週")
+    keys = [b.key for b in at.button if b.key and b.key.startswith("go_home")]
+    hit = None
+    for k in keys:
+        at2 = _run("本週")
+        at2.button(key=k).click().run()
+        if at2.query_params.get("s") == ["下週預告"] or at2.query_params.get("s") == "下週預告":
+            hit = at2
+            break
+    assert hit is not None, "首頁沒有下週預告的卡片"
+    assert "每天能上場幾人" in _text(hit)
+
+
+def test_scout_next_opponent_links_to_preview():
+    """球探選到下週對手時，有按鈕可以跳到下週預告。"""
+    at = _run("聯盟", "球探")
+    sel = at.selectbox(key="scout_team")
+    nxt = next(o for o in sel.options if "下週對手" in o)
+    labels = sel.options
+    idx = labels.index(nxt)
+    # options 是顯示文字，值要用原本的 team key
+    from fantasy.data.demo import DemoSource
+    from fantasy.data.bundle import load_bundle
+    b = load_bundle(DemoSource())
+    teams = [t for t in b.teams if t != b.me] + [b.me]
+    sel.set_value(teams[idx]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    at.button(key="scout_to_pv").click().run()
+    assert "每天能上場幾人" in _text(at)

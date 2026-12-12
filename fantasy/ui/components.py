@@ -475,7 +475,10 @@ def back_in(d, today) -> str:
 
 def action_html(a: dict) -> str:
     faces = a.get("faces") or []
-    if faces:
+    if a.get("teams"):
+        (n1, k1), (n2, k2) = a["teams"]
+        left = f'<div class="faces">{avatar(n1, k1)}<span class="arr">vs</span>{avatar(n2, k2)}</div>'
+    elif faces:
         parts = []
         for i, f in enumerate(faces):
             if i and f.get("out") and not faces[i - 1].get("out"):
@@ -651,3 +654,41 @@ def subnav(name: str, options: list[str]) -> str:
 
 def footer():
     md('<div class="bz-foot">Fantasy data provided by Yahoo Fantasy · 包子 Fantasy 分析</div>')
+
+
+# ---------- 分享圖卡 ----------
+@st.dialog("分享圖卡", width="large")
+def _card_dialog(png: bytes, fname: str):
+    from fantasy.ui import cards
+    if not cards.has_cjk_font():
+        st.warning("伺服器還沒裝中文字型，圖卡上的中文會變方塊。請確認 GitHub 上有 packages.txt，再到 Streamlit 按 Reboot app。")
+    st.image(png, width="stretch")
+    st.download_button("下載圖片", png, file_name=fname, mime="image/png", icon=":material/download:",
+                       on_click="ignore", type="primary", width="stretch")
+    st.caption("手機：長按圖片 →「儲存影像」，或「分享」→ LINE。")
+
+
+def share_row(title: str, sub: str, icon: str, key: str, build, fname: str):
+    """圖卡中心的一列：整張卡片都可以點，點了產生圖卡。icon 是 Material Symbols 的名字。"""
+    with st.container(key=f"tap_card_{key}"):
+        md(f'<div class="bz-act"><div class="ic ms">{esc(icon)}</div><div class="mid"><div class="t">{esc(title)}</div>'
+           f'<div class="s">{esc(sub)}</div></div><div class="chev">›</div></div>')
+        clicked = st.button("做成圖卡", key=f"card_{key}")
+    if clicked:
+        try:
+            png = build()
+        except Exception as e:  # noqa: BLE001
+            st.error(f"圖卡產生失敗：{e}")
+            return
+        _card_dialog(png, fname)
+
+
+def share_card(label: str, key: str, build, fname: str):
+    """一個按鈕：按下去產生 PNG 圖卡，跳出視窗可以長按存圖或下載。"""
+    if st.button(label, key=f"card_{key}", icon=":material/imagesmode:", width="stretch"):
+        try:
+            png = build()
+        except Exception as e:  # noqa: BLE001
+            st.error(f"圖卡產生失敗：{e}")
+            return
+        _card_dialog(png, fname)

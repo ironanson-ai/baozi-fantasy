@@ -3,6 +3,8 @@
 
 1. 被丟球員雷達：有人丟掉「比你名單最弱的人還好」的球員時推播。
 2. 每日早報：台灣時間早上 7 點推播今天要做的事（先發調整、最佳簽人、勝率）。
+2b. 下週預告：台灣時間週日晚上 9 點推播下週對手、勝率、場次和建議補的人（PREVIEW_HOUR 可以改幾點）。
+2c. 上週戰報：台灣時間週一下午 3 點（美國週日比賽打完後）推播上週戰果和獎項（REPORT_HOUR 可以改幾點）。
 3. 狀態頻道：把本週比分送到 <主題>-status，給 iPhone 桌面小工具和 Siri 讀（不會跳通知）。
 需要的環境變數（放在 GitHub repo 的 Settings → Secrets and variables → Actions）：
   YAHOO_CLIENT_ID、YAHOO_CLIENT_SECRET、YAHOO_REFRESH_TOKEN、REDIRECT_URI、NTFY_TOPIC
@@ -14,6 +16,7 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import requests
 
@@ -109,6 +112,37 @@ def main() -> int:
                 print("[DRY_RUN brief]", " / ".join(lines))
             else:
                 push(env["NTFY_TOPIC"], f"🏀 今日戰報：對 {b.team_name(mp.opp)}", "\n".join(lines), env.get("APP_URL", ""))
+            sent += 1
+        prev_hour = int(env.get("PREVIEW_HOUR") or "21")
+        if (now_tw.weekday() == 6 and now_tw.hour == prev_hour and now_tw.minute < 30) or env.get("FORCE_PREVIEW"):
+            from fantasy.analysis import preview as P
+            pv = an.preview()
+            if pv:
+                body = "\n".join(P.text(b, pv).split("\n")[2:])
+                url = env.get("APP_URL", "")
+                if url:
+                    url = url.rstrip("/") + "/?v=" + quote("對戰") + "&s=" + quote("下週預告")
+                if env.get("DRY_RUN"):
+                    print("[DRY_RUN preview]", body.replace("\n", " / "))
+                else:
+                    push(env["NTFY_TOPIC"], f"🔮 下週對上 {b.team_name(pv['opp'])}", body, url)
+                sent += 1
+    rep_hour = int(env.get("REPORT_HOUR") or "15")
+    if (now_tw.weekday() == 0 and now_tw.hour == rep_hour and now_tw.minute < 30) or env.get("FORCE_REPORT"):
+        last = b.league.current_week - 1
+        rep = an.report(last) if last in b.league.weeks else None
+        if rep:
+            lines = []
+            for h, ls in rep["sections"][:2]:
+                lines.append(h)
+                lines += ls[:6]
+            url = env.get("APP_URL", "")
+            if url:
+                url = url.rstrip("/") + "/?v=" + quote("聯盟") + "&s=" + quote("週報")
+            if env.get("DRY_RUN"):
+                print("[DRY_RUN report]", " / ".join(lines))
+            else:
+                push(env["NTFY_TOPIC"], f"📋 第 {last} 週戰報出爐", "\n".join(lines), url)
             sent += 1
     print(f"檢查完成：最近 {look:.0f} 分鐘被丟 {len(res['rows'])} 人，推播 {sent} 則。Yahoo 呼叫 {client.calls} 次。")
     return 0

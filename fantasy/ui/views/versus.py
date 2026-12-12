@@ -7,7 +7,7 @@ import streamlit as st
 
 from fantasy.analysis import versus as V
 from fantasy.core.models import OUT_STATUS
-from fantasy.ui import components as C
+from fantasy.ui import cards, components as C
 
 BASIS = {"typical": "一般週", "now": "本週", "week": "指定週次"}
 
@@ -228,14 +228,105 @@ def tab_trade(an):
     C.section("交易提案訊息", "依對方的弱項寫好的，可以直接傳")
     st.code(msg, language=None, wrap_lines=True)
     st.link_button("用 LINE 傳給對方", icon=":material/send:", url="https://line.me/R/share?text=" + quote(msg), use_container_width=True)
+    C.share_card("把提案做成圖卡", "trade", lambda: cards.trade_card(b, partner, list(give), list(get), ev, st_now, msg),
+                 "trade-proposal.png")
 
 
-def render(an):
+def tab_preview(an, go=None):
+    from fantasy.analysis import preview as P
+    b = an.b
+    with st.spinner("用下週的賽程模擬…"):
+        pv = an.preview()
+    if not pv:
+        C.empty("還讀不到下週的對手（可能已經是最後一週，或聯盟還沒排好賽程）")
+        return
+    mp, o = pv["mp"], pv["opp"]
+    s, e = pv["start"], pv["end"]
+    tm, to = b.teams.get(b.me), b.teams.get(o)
+    std = an.standings()
+
+    def rec(t):
+        x = std.get(t) or {}
+        return f"{int(x.get('w', 0))}-{int(x.get('l', 0))}-{int(x.get('t', 0))}" if x else ""
+    chips = [C.chip("能上場", f"{pv['games_me']} vs {pv['games_opp']} 場")]
+    if pv["opp_power_rank"]:
+        chips.append(C.chip("對手戰力", f"#{pv['opp_power_rank']}"))
+    chips.append(C.chip("平手", C.pct(mp.p_tie)))
+    C.hero({"name": b.team_name(b.me), "key": b.me, "logo": tm.logo if tm else "", "who": rec(b.me) or "我"},
+           {"name": b.team_name(o), "key": o, "logo": to.logo if to else "", "who": rec(o) or "對手"},
+           f"{mp.exp_w:.1f} : {mp.exp_l:.1f}", "預估拿下幾個類別", mp.p_win,
+           top=f"第 {pv['week']} 週預告 · {s.month}/{s.day}–{e.month}/{e.day}", chips=chips)
+    C.note("用下週的真實 NBA 賽程、兩隊現在的陣容和傷兵預估。下週一開打前隨時會變，週日晚上再看一次最準。")
+    C.share_card("做成圖卡", "preview", lambda: cards.preview_card(b, pv, std), f"week{pv['week']}-preview.png")
+
+    C.section("每天能上場幾人", "數字是扣掉先發位置上限後真的能算分的人數，亮起來的是那天比較多的一方；"
+              "小字 +1 是那天有比賽卻沒有先發位置、會坐板凳的人數。日期是美東時間。")
+
+    def cell(v, allv, other, cls):
+        extra = f'<i>+{allv - v}</i>' if allv > v else ""
+        return f'<div class="c {cls}{" on" if v > other else ""}"><b>{v}</b>{extra}</div>'
+    head = "".join(f'<div class="h">{x["wd"]}<span>{x["date"].month}/{x["date"].day}</span></div>' for x in pv["days"])
+    row_me = "".join(cell(x["me"], x["me_all"], x["opp"], "me") for x in pv["days"])
+    row_op = "".join(cell(x["opp"], x["opp_all"], x["me"], "op") for x in pv["days"])
+    gm, go_ = pv["games_me"], pv["games_opp"]
+    C.md(f'<div class="bz-days"><div class="lb"></div>{head}<div class="h t">合計</div>'
+         f'<div class="lb">我</div>{row_me}<div class="t {"good" if gm >= go_ else ""}">{gm}</div>'
+         f'<div class="lb">對手</div>{row_op}<div class="t {"good" if go_ > gm else ""}">{go_}</div></div>')
+
+    C.section("類別預估", "左邊是你、右邊是對手，中間是你贏這一類的機率。")
+    C.cat_rows(mp.rows, "我", "對手", show_current=False, win_label="我贏")
+
+    if pv["picks"]:
+        C.section("下週可以補誰", "下週場次多、又能補到拉鋸類別的自由球員；右邊是換進來後下週多拿幾個類別。週日先簽好，週一就能上場。")
+        items = []
+        for x in pv["picks"]:
+            p, d = b.players.get(x["key"]), b.players.get(x["drop"])
+            pills = [(f"下週 {x['games']} 場", "good" if x["games"] >= 4 else "")]
+            if x["ups"]:
+                pills.append(("補 " + "、".join(x["ups"]), "info"))
+            own = b.fa_own.get(x["key"])
+            if own and own.type == "waivers":
+                pills.append(("waiver", "warn"))
+            items.append({"p": p, "pills": pills,
+                          "sub": f'{C.face(d, "−", "bad", True, small=True)} <span style="color:#8B93A3">換掉 {C.esc(d.name.split()[-1] if d else "?")}</span>',
+                          "right": f"{x['gain']:+.1f}", "right_sub": "類別", "right_tone": "good"})
+        C.player_rows(items)
+    else:
+        C.section("下週可以補誰")
+        C.empty("自由球員裡沒有明顯比你現在陣容好的，下週不用急著換")
+
+    if pv["back"]:
+        C.section("對手下週回來的傷兵", "預計下週前或下週中復出，對手會變強。")
+        C.player_rows([{"p": b.players.get(x["key"]), "pills": [("下週開打前回來" if x["early"] else f"{C.d_tw(x['ret'])} 回來", "warn")],
+                        "right": f"#{_vrank(b, x['key'])}", "right_sub": "全聯盟"} for x in pv["back"] if x["key"] in b.players])
+
+    if pv["focus"]:
+        C.section("對手重點", "從球探報告挑出來的重點。")
+        C.md('<div class="bz-ins">' + "".join(
+            f'<div class="it"><div class="ic {x["tone"]}">{x["icon"]}</div><div style="min-width:0">'
+            f'<div class="tt">{C.esc(x["title"])}</div><div class="tx">{C.esc(x["text"])}</div></div></div>' for x in pv["focus"]) + "</div>")
+        if go:
+            st.button("看完整球探報告 ›", key="pv_scout", use_container_width=True,
+                      on_click=go, args=("聯盟 › 球探", {"scout_team": o}))
+
+    text = P.text(b, pv)
+    st.link_button("傳到 LINE", "https://line.me/R/share?text=" + quote(text), icon=":material/share:",
+                   use_container_width=True)
+
+
+def _vrank(b, key):
+    keys = sorted(b.rostered_keys(), key=lambda k: -b.long_values.get(k, -99))
+    return keys.index(key) + 1 if key in keys else "–"
+
+
+def render(an, go=None):
     if not an.ready:
         st.error("NBA 賽程讀取失敗，暫時無法模擬。")
         return
-    sub = C.subnav("對戰", ["兩隊對戰", "交易評估"])
+    sub = C.subnav("對戰", ["兩隊對戰", "下週預告", "交易評估"])
     if sub == "兩隊對戰":
         tab_versus(an)
+    elif sub == "下週預告":
+        tab_preview(an, go)
     else:
         tab_trade(an)

@@ -347,6 +347,50 @@ img.bz-av {{ background: #1F2633; }}
 .bz-delta .dots i {{ position:absolute; top:-3px; width:12px; height:12px; border-radius:50%; transform: translateX(-50%); }}
 .bz-delta .v {{ text-align:right; font-family: var(--num); font-weight:800; font-size:1.05rem; }}
 
+/* ---- 球探總評 ---- */
+.bz-ins {{ background: var(--sf); border-radius: var(--r); padding: .2rem .85rem; }}
+.bz-ins .it {{ display:flex; gap:.7rem; padding:.7rem 0; }}
+.bz-ins .it + .it {{ border-top: 1px solid var(--line); }}
+.bz-ins .ic {{ width:30px; height:30px; border-radius:9px; flex-shrink:0; display:flex; align-items:center; justify-content:center;
+  background: var(--sf2); color: var(--tx2); font-family: 'Material Symbols Rounded'; font-size: 18px; line-height:1;
+  font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased; }}
+.bz-ins .ic.good {{ background: rgba(34,197,94,.14); color: #4ADE80; }} .bz-ins .ic.bad {{ background: rgba(242,84,91,.14); color: #F87171; }}
+.bz-ins .ic.warn {{ background: rgba(245,184,61,.14); color: #FCD34D; }} .bz-ins .ic.info {{ background: rgba(76,141,255,.14); color: #93B8FF; }}
+.bz-ins .ic.accent {{ background: rgba(255,122,26,.14); color: #FFA05C; }}
+.bz-ins .tt {{ font-size:.78rem; font-weight:800; color: var(--tx2); letter-spacing:.02em; }}
+.bz-ins .tx {{ font-size:.9rem; color: var(--tx); line-height:1.6; margin-top:.1rem; }}
+.bz-mv {{ display:flex; align-items:center; gap:.5rem; padding:.45rem 0; }}
+.bz-mv + .bz-mv {{ border-top: 1px solid var(--line); }}
+.bz-mv .a {{ font-size:.7rem; font-weight:800; border-radius:6px; padding:.1rem .4rem; }}
+.bz-mv .a.add {{ background: rgba(34,197,94,.14); color:#4ADE80; }} .bz-mv .a.drop {{ background: rgba(242,84,91,.14); color:#F87171; }}
+.bz-mv .a.trade {{ background: rgba(76,141,255,.14); color:#93B8FF; }}
+.bz-mv .n {{ flex:1; font-size:.88rem; font-weight:650; }} .bz-mv .t {{ font-size:.72rem; color: var(--mu); }}
+
+/* ---- 下週每天場次 ---- */
+.bz-days {{ display:grid; grid-template-columns: 2.4rem repeat(7, minmax(0,1fr)) 2.3rem; gap:4px; align-items:center;
+  background: var(--sf); border-radius: var(--r); padding:.75rem .6rem; }}
+.bz-days .h {{ text-align:center; font-size:.78rem; font-weight:800; color: var(--tx2); line-height:1.15; padding-bottom:.15rem; }}
+.bz-days .h span {{ display:block; font-size:.6rem; font-weight:600; color: var(--mu); font-family: var(--num); letter-spacing:.02em; }}
+.bz-days .lb {{ font-size:.74rem; font-weight:800; color: var(--tx2); }}
+.bz-days .c {{ height:2.5rem; border-radius:9px; display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1; }}
+.bz-days .c {{ background: var(--sf2); }}
+.bz-days .c.me.on {{ background: #FF7A1A; }}
+.bz-days .c.op.on {{ background: #4C8DFF; }}
+.bz-days .c b {{ font-family: var(--num); font-size:1.18rem; font-weight:700; color: var(--tx2); }}
+.bz-days .c.on b {{ color:#fff; }}
+.bz-days .c i {{ font-style:normal; font-family: var(--num); font-size:.62rem; color: var(--mu); margin-top:2px; white-space:nowrap; }}
+.bz-days .c.on i {{ color: rgba(255,255,255,.8); }}
+.bz-days .t {{ text-align:center; font-family: var(--num); font-size:1.2rem; font-weight:800; color: var(--tx2); white-space:nowrap; }}
+.bz-days .h.t {{ font-family: inherit; font-size:.7rem; }}
+.bz-days .t.good {{ color:#4ADE80; }}
+
+/* ---- 圖卡中心 ---- */
+.bz-act .ic.ms {{ font-family: 'Material Symbols Rounded'; font-size: 24px; line-height:1; color: #FFA05C;
+  background: rgba(255,122,26,.13); font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased; }}
+.bz-hubt {{ display:flex; align-items:baseline; gap:.5rem; margin:.7rem 0 .3rem; }}
+.bz-hubt b {{ font-size:.95rem; font-weight:800; }}
+.bz-hubt span {{ font-size:.76rem; color: var(--mu); }}
+
 /* ---- 排行長條 ---- */
 .bz-lb {{ background: var(--sf); border-radius: var(--r); padding: .35rem .8rem; }}
 .bz-lb .lb {{ display:grid; grid-template-columns: 1.1rem 24px 4.2rem 1fr 3.4rem; align-items:center; gap:.5rem; padding:.36rem 0; }}

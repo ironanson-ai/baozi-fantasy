@@ -88,7 +88,7 @@ def test_scout_report(analysis, bundle):
     if r["injured"]:
         assert r["healthy_rank"] is None or 1 <= r["healthy_rank"] <= r["n"]
     txt = S.text(b, r)
-    assert b.team_name(opp) in txt and "強項" in txt
+    assert b.team_name(opp) in txt and "定位" in txt
     me = analysis.scout(b.me)
     assert me and me["trade"] is None
 
@@ -103,3 +103,84 @@ def test_weekly_allplay_and_radar(analysis, bundle):
         assert all(0 <= p <= 1 for p in d.values())
     svg = C.radar(["A", "B", "C", "D"], [("我", [1, .5, .2, 0], "#FF7A1A"), ("他", [.3, .9, .6, .4], "#4C8DFF")])
     assert svg.count("<polygon") >= 6 and "我" in svg
+
+
+def test_scout_insights_and_sections(analysis, bundle):
+    """球探總評：至少有現況、定位、弱點；陣容、賽程、對上你都有資料。"""
+    from fantasy.analysis import scout as S
+    b = bundle
+    opp = b.my_matchup.opponent(b.me)
+    r = analysis.scout(opp)
+    titles = [x["title"] for x in S.insights(b, r)]
+    assert "現況" in titles and "定位" in titles and "弱點" in titles
+    assert len(r["roster"]) == len([s for s in b.rosters[opp] if s.player_key in b.players])
+    assert r["roster"][0]["role"] in ("主力", "傷兵")
+    assert r["vs_me"] and 0 <= r["vs_me"]["p_win"] <= 1
+    assert r["sched"] and r["sched"]["now"] >= 0
+    txt = S.text(b, r)
+    assert "現況" in txt and "弱點" in txt
+
+
+
+def test_next_week_preview(analysis, bundle):
+    from fantasy.analysis import preview as P
+    b = bundle
+    pv = analysis.preview()
+    assert pv and pv["opp"] in b.teams and pv["opp"] != b.me
+    assert len(pv["days"]) == 7
+    assert pv["games_me"] == sum(x["me"] for x in pv["days"])
+    assert all(x["me"] <= x["me_all"] for x in pv["days"])
+    assert 0 <= pv["mp"].p_win <= 1
+    assert "預告" in P.text(b, pv)
+
+
+def test_share_cards_render(analysis, bundle):
+    from PIL import Image
+    import io
+    from fantasy.ui import cards
+    b = bundle
+    analysis.season_sim()
+    pngs = [cards.matchup_card(b, analysis), cards.power_card(b, analysis),
+            cards.report_card(b, analysis.report(b.league.current_week - 1)),
+            cards.preview_card(b, analysis.preview(), analysis.standings())]
+    for png in pngs:
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        im = Image.open(io.BytesIO(png))
+        assert im.width == 1080 and 1000 < im.height < 3000
+
+
+def test_card_text_helpers():
+    from fantasy.ui import cards
+    assert cards.clean("🔥火鍋隊🏀") == "火鍋隊"
+    assert cards.initials("Night Market Steak") == "NM"
+    assert cards.initials("夜市牛排") == "夜市"
+    c = cards.Card(10)
+    lines = c.wrap("強項是 FG% 第 1、REB 第 1、BLK 第 1，主要靠 Ingram、Kessler、Sinclair、Kincaid 撐起來。", 26, 400)
+    assert all(not ln.startswith(("、", "，", "。")) for ln in lines)
+
+
+def test_notify_dry_run(monkeypatch, capsys, bundle):
+    """推播腳本用示範資料跑一次：早報、下週預告、上週戰報都會產生內容。"""
+    import tools.notify as N
+
+    class FakeSrc:
+        def __init__(self, *a, **k):
+            pass
+
+        def list_leagues(self):
+            return [{"key": "demo"}]
+
+        def transactions(self):
+            return bundle.src.transactions()
+
+    monkeypatch.setattr(N, "TokenManager", lambda *a, **k: None)
+    monkeypatch.setattr(N, "YahooClient", lambda tm: type("C", (), {"calls": 0})())
+    monkeypatch.setattr(N, "YahooSource", FakeSrc)
+    monkeypatch.setattr(N, "load_bundle", lambda src: bundle)
+    for k, v in {"YAHOO_CLIENT_ID": "x", "YAHOO_CLIENT_SECRET": "x", "YAHOO_REFRESH_TOKEN": "x", "NTFY_TOPIC": "t",
+                 "DRY_RUN": "1", "FORCE_BRIEF": "1", "FORCE_PREVIEW": "1", "FORCE_REPORT": "1"}.items():
+        monkeypatch.setenv(k, v)
+    assert N.main() == 0
+    out = capsys.readouterr().out
+    assert "[DRY_RUN preview]" in out and "勝率" in out
+    assert "[DRY_RUN report]" in out
